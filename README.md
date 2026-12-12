@@ -239,7 +239,10 @@ python scripts/locate_world.py data/captures/bench_1      # photos -> data/world
   parallax. On the goto_ring hover photo (camera 24 cm up, 61 % of the black ring's rim seen) the fit's rms is
   0.15 mm and its centre is 0.6 mm from the survey's; on the survey photos that see a part from near, a part's
   centre repeats within ~1 mm. Its diameters read 2-3 mm small (a lit rim looks like table): the kit comes from
-  the detector's. Planets on a carrier of their colour, and pegs, are not apart by colour: not refined yet.
+  the detector's. A carrier's centre hole (21.8 mm, the table seen through) is fitted too, as the two circles' common
+  part: on the red carrier, 13 photos, it lands 0.2 mm from the rim's centre; a sun on the carrier hides it. The
+  ~0.9 mm a part's centre moves from photo to photo is the same for both fits: it comes from the photos' poses and
+  the calibration, not from the fitting. Planets on a carrier of their colour, and pegs, are not refined yet.
 
 - `locate_world.py` prints every part: type, colour, kit, `x`, `y` (its axis) and `z_top` (its top) in metres in the
   base frame, its diameter, in how many photos it was seen and how far apart those were; then each carrier's centre,

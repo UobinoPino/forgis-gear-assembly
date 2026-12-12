@@ -35,6 +35,7 @@ from forgis_team.ortho import Ortho, View
 
 TOOL_DOWN = (-0.99975, 0.0137, 0.0157, 0.0084)  # the tool pointing down, as the arm holds it over the bench
 RING_H = 16.0
+HOLE_D = 21.8  # mm: a carrier's centre hole, every kit (CAD)
 
 
 def heights(cls: str, kit: Kit | None = None, base_mm: float = 0.0) -> tuple[float, float]:
@@ -135,6 +136,8 @@ class Refined:
     tan: float  # the view's slant at the part
     view: View  # the window's orthophoto
     outline: np.ndarray  # the points used (window px)
+    hole: tuple | None = None  # a carrier's centre hole: x, y (m), diameter (mm), fit rms (mm), coverage
+    hole_outline: np.ndarray | None = None
 
 
 def refine(
@@ -152,7 +155,6 @@ def refine(
     """The part's axis from a photo that sees it from near (see the module's doc); guess: where it is (m), within
     a few cm. None when its outline is not there."""
     import cv2
-    from scipy.optimize import least_squares
 
     zb, zt = heights(cls, kit, base_mm)
     r0 = (kit or KITS[140]).diameter(cls) / 2000
@@ -203,23 +205,66 @@ def refine(
     qx, qy = view.to_base(pts[:, 0], pts[:, 1])
     q = np.stack([qx, qy], 1)
 
-    # a circle first (algebraic), then the part as the photo shows it: top disc far, foot's disc near
-    A = np.c_[2 * q, np.ones(len(q))]
-    b = (q**2).sum(1)
-    cx, cy, c = np.linalg.lstsq(A, b, rcond=None)[0]
-    rc = math.sqrt(max(c + cx**2 + cy**2, 1e-9))
     foot = np.asarray(view.camera[:2], float)
     H = view.camera[2] - view.table_z
+    x, y, r, rms, coverage = fit_discs(q, foot, H, zm, zb, zt, hole=False)
+    hole, hole_pts = None, None
+    if cls == "carrier":  # its centre hole: the table, white, seen through the plate
+        filled = comp.copy()
+        cv2.drawContours(filled, [contour.reshape(-1, 1, 2)], -1, 1, -1)
+        inner = ((filled == 1) & (comp == 0) & view.valid).astype(np.uint8)
+        nh, hl, hs, hc = cv2.connectedComponentsWithStats(inner)
+        cu, cv_ = view.to_pixel(x, y)
+        want = math.pi * (HOLE_D / 2 * ppm) ** 2
+        cand = [
+            i
+            for i in range(1, nh)
+            if 0.3 * want < hs[i, cv2.CC_STAT_AREA] < 2.0 * want and math.hypot(hc[i][0] - cu, hc[i][1] - cv_) < 8 * ppm
+        ]
+        if cand:
+            i = min(cand, key=lambda i: math.hypot(hc[i][0] - cu, hc[i][1] - cv_))
+            hcont, _ = cv2.findContours((hl == i).astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+            hp = max(hcont, key=len).reshape(-1, 2)
+            hp = hp[blocked[hp[:, 1], hp[:, 0]] == 0].astype(float)
+            if len(hp) >= 15:
+                hx, hy = view.to_base(hp[:, 0], hp[:, 1])
+                fx, fy, fr, frms, fcov = fit_discs(np.stack([hx, hy], 1), foot, H, zm, 0.0, zt, hole=True)
+                if fcov >= 0.6:
+                    hole, hole_pts = (fx, fy, 2 * fr * 1000, frms, fcov), hp
+    return Refined(
+        float(x),
+        float(y),
+        float(2 * r * 1000),
+        rms,
+        len(q),
+        coverage,
+        float(np.hypot(x - foot[0], y - foot[1]) / H),
+        view,
+        pts,
+        hole,
+        hole_pts,
+    )
+
+
+def fit_discs(q: np.ndarray, foot, H: float, zm: float, zb: float, zt: float, hole: bool = False):
+    """An upright cylinder (z from zb to zt above the table) fitted to outline points q (base frame, m, seen on the
+    plane zm above the table from a camera H above it at foot): each point on the top's or the foot's circle, each
+    scaled by its parallax about the foot. A rim (hole=False) is where the two discs together reach further: the
+    top's wherever e.(axis - foot) > -r; a hole seen through (hole=True) is where both are open: the foot's there.
+    Returns x, y, radius (m), rms (mm), coverage (0-1)."""
+    from scipy.optimize import least_squares
+
+    A = np.c_[2 * q, np.ones(len(q))]
+    cx, cy, c = np.linalg.lstsq(A, (q**2).sum(1), rcond=None)[0]
+    rc = math.sqrt(max(c + cx**2 + cy**2, 1e-9))
     mb, mt = (H - zm) / (H - zb), (H - zm) / (H - zt)
 
     def residual(p):
         axis, r = p[:2], p[2]
-        # the outline in direction e is the top disc's wherever e.(axis - foot) > -r (all round when the camera's foot
-        # is inside the part), the foot's disc only on the side facing a foot outside it (as solve_box's cases)
         d = q - axis
         e = d / np.maximum(np.linalg.norm(d, axis=1), 1e-9)[:, None]
-        top = e @ (axis - foot) > -r
-        m = np.where(top, mt, mb)[:, None]
+        reach = e @ (axis - foot) > -r
+        m = np.where(reach != hole, mt, mb)[:, None]
         centre = foot + m * (axis - foot)
         return np.linalg.norm(q - centre, axis=1) - m[:, 0] * r
 
@@ -228,14 +273,4 @@ def refine(
     res = residual(fit.x)
     ang = np.arctan2(q[:, 1] - y, q[:, 0] - x)
     coverage = len(np.unique(np.floor((ang + np.pi) / (2 * np.pi) * 36).astype(int))) / 36
-    return Refined(
-        float(x),
-        float(y),
-        float(2 * r * 1000),
-        float(np.sqrt(np.mean(res**2)) * 1000),
-        len(q),
-        float(coverage),
-        float(np.hypot(x - foot[0], y - foot[1]) / H),
-        view,
-        pts,
-    )
+    return float(x), float(y), float(r), float(np.sqrt(np.mean(res**2)) * 1000), float(coverage)

@@ -44,6 +44,11 @@ def draw(r, cls, kit, base_mm, out: Path):
         cv2.circle(img, (round(float(u)), round(float(v))), round(rad), col, 1, cv2.LINE_AA)
     u, v = view.to_pixel(r.x, r.y)
     cv2.drawMarker(img, (round(float(u)), round(float(v))), (0, 0, 255), cv2.MARKER_CROSS, 16, 2)
+    if r.hole is not None:
+        for hu, hv in r.hole_outline.astype(int):
+            cv2.circle(img, (int(hu), int(hv)), 1, (255, 255, 0), -1)
+        u, v = view.to_pixel(r.hole[0], r.hole[1])
+        cv2.drawMarker(img, (round(float(u)), round(float(v))), (255, 120, 0), cv2.MARKER_TILTED_CROSS, 12, 2)
     out.parent.mkdir(parents=True, exist_ok=True)
     cv2.imwrite(str(out), img)
 
@@ -93,6 +98,12 @@ def main() -> None:
             f"{off:.1f} mm apart; diameter {r.d:.1f} mm, fit rms {r.rms:.2f} mm, {r.points} points, "
             f"{r.coverage:.0%} of the outline, slant {r.tan:.2f}"
         )
+        if r.hole is not None:
+            hx, hy, hd, hrms, hcov = r.hole
+            print(
+                f"  centre hole: ({hx:.4f}, {hy:.4f}), {math.hypot(hx - r.x, hy - r.y) * 1000:.1f} mm from the rim's "
+                f"centre; diameter {hd:.1f} mm, fit rms {hrms:.2f} mm, {hcov:.0%} of it"
+            )
         out = DATA / "closeup" / f"{args.photo.stem}_part{args.part}.jpg"
         draw(r, p["cls"], kit, p.get("base_mm", 0.0), out)
         print(out)
@@ -131,6 +142,16 @@ def main() -> None:
                 f"{i:3d} {p['cls']:8s} {p['colour']:7s} {len(got):3d}  {off:9.1f}  {spread:9.2f}  "
                 f"{np.median([g.d for g in got]):6.1f}  {np.median([g.rms for g in got]):7.2f}"
             )
+            holes = [(g, g.hole) for g in got if g.hole is not None]
+            if holes:
+                hx, hy = np.array([h[0] for _, h in holes]), np.array([h[1] for _, h in holes])
+                hspread = math.sqrt(np.mean((hx - hx.mean()) ** 2 + (hy - hy.mean()) ** 2)) * 1000
+                apart = [math.hypot(h[0] - g.x, h[1] - g.y) * 1000 for g, h in holes]
+                print(
+                    f"    centre hole {len(holes):3d}  {math.hypot(hx.mean() - p['x'], hy.mean() - p['y']) * 1000:9.1f}  "
+                    f"{hspread:9.2f}  {np.median([h[2] for _, h in holes]):6.1f}  "
+                    f"{np.median([h[3] for _, h in holes]):7.2f}   rim-hole {np.median(apart):.1f} mm"
+                )
         return
     ap.print_help()
 
