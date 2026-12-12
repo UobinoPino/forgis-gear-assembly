@@ -94,7 +94,7 @@ class PolicyConfig:
     transit_z_m: float | None = None
     speed_transit_m_s: float = 0.08
     speed_approach_m_s: float = 0.03
-    speed_touchdown_m_s: float = 0.01
+    speed_touchdown_m_s: float = 0.008
 
     # Force-sensed pick & deposit touchdown parameters
     force_pick_touchdown: bool = False  # Auto-enabled when pick is 2D (x, y)
@@ -102,11 +102,12 @@ class PolicyConfig:
     z_search_start_m: float | None = None  # Search start Z for 2D (x, y) inputs
     z_search_floor_m: float | None = None  # Hard safety floor Z for 2D (x, y) inputs
     use_force_touchdown: bool = True
-    continuous_force_stop: bool = False
+    continuous_force_stop: bool = True  # Default: 100 Hz smooth move_l + cell.stop()
+    touchdown_poll_s: float = 0.01      # ~100 Hz wrench polling during continuous descent
     pre_touchdown_offset_m: float = 0.015
     touchdown_search_margin_m: float = 0.008
     touchdown_step_m: float = 0.0015
-    touchdown_force_n: float = 5.0
+    touchdown_force_n: float = 10.0     # 10 N ignores light bore-chamfer brush while catching bottom-out
     relax_backoff_m: float = 0.002   # +2 mm upward after deposit bottom-out
     relax_retract_m: float = 0.200   # +20 cm upward above deposited part, then stop
     release_without_contact: bool = False
@@ -509,21 +510,15 @@ class InsideGearPolicy:
         trigger_info: dict[str, float] = {"dfz": 0.0, "abs_dfz": 0.0}
 
         def _monitor() -> None:
-            hits = 0
+            poll_s = max(0.005, float(self.cfg.touchdown_poll_s))
             while not done_evt.is_set():
                 try:
                     d = read_wrench_delta(self.cell, baseline)
                 except Exception:  # noqa: BLE001
-                    time.sleep(0.02)
+                    time.sleep(poll_s)
                     continue
-                if d["abs_dfz"] >= 1.5 * self.cfg.touchdown_force_n:
-                    hits = 2
-                elif d["abs_dfz"] >= self.cfg.touchdown_force_n:
-                    hits += 1
-                else:
-                    hits = 0
-
-                if hits >= 2:
+                # Single-sample trip at touchdown_force_n (default 10 N >> ~0.12 N sensor noise)
+                if d["abs_dfz"] >= self.cfg.touchdown_force_n:
                     trigger_info["dfz"] = float(d["dfz"])
                     trigger_info["abs_dfz"] = float(d["abs_dfz"])
                     contact_evt.set()
@@ -532,7 +527,7 @@ class InsideGearPolicy:
                     except Exception:  # noqa: BLE001
                         pass
                     return
-                time.sleep(0.02)
+                time.sleep(poll_s)
 
         mon = threading.Thread(target=_monitor, daemon=True)
         mon.start()
@@ -574,6 +569,55 @@ class InsideGearPolicy:
         if self.cfg.continuous_force_stop:
             return self._guarded_touchdown_continuous(target_pose, z_floor, baseline)
         return self._guarded_touchdown_stepped(target_pose, z_start, z_floor, baseline)
+
+    def _safe_backoff_z(
+        self,
+        backoff_m: float,
+        baseline: np.ndarray | None,
+        label: str,
+    ) -> list[float]:
+        """Lifts vertically by backoff_m from live tcp_pose, tolerating UR tiny-move arrival deadband."""
+        cur_pose = list(self.cell.state()["tcp_pose"])
+        z_start = float(cur_pose[2])
+        target = list(cur_pose)
+        target[2] = z_start + float(backoff_m)
+        lift_speed = max(float(self.cfg.speed_touchdown_m_s), 0.02)
+        print(
+            f"      {label}: backing up +{backoff_m*1000:.1f} mm "
+            f"(Z={z_start*1000:.2f} -> {target[2]*1000:.2f} mm)..."
+        )
+        try:
+            self.cell.move_l(target, speed=lift_speed)
+            return target
+        except Exception as exc:  # noqa: BLE001
+            if "aborted: the arm stopped" not in str(exc):
+                raise
+            z_after = float(self.cell.state()["tcp_pose"][2])
+            unloaded = False
+            dfz_msg = ""
+            if baseline is not None:
+                try:
+                    d = read_wrench_delta(self.cell, baseline)
+                    dfz_msg = f", dFz={d['dfz']:+.2f} N"
+                    unloaded = d["abs_dfz"] < min(3.0, 0.4 * self.cfg.touchdown_force_n)
+                except Exception:  # noqa: BLE001
+                    pass
+            if unloaded or (z_after >= z_start + 0.3 * float(backoff_m)):
+                print(
+                    f"      [backoff] Minor arrival tolerance ({exc}); "
+                    f"cleared at Z={z_after*1000:.2f} mm{dfz_msg} — continuing."
+                )
+                cur_after = list(self.cell.state()["tcp_pose"])
+                return cur_after
+            # Still preloaded: retry once with an extra +2 mm to break free cleanly
+            retry_target = list(self.cell.state()["tcp_pose"])
+            retry_target[2] = z_after + float(backoff_m) + 0.002
+            print(
+                f"      [backoff] Still loaded ({exc}{dfz_msg}); retrying lift to "
+                f"Z={retry_target[2]*1000:.2f} mm..."
+            )
+            self.cell.move_l(retry_target, speed=lift_speed)
+            return retry_target
 
     def execute_cycle(
         self,
@@ -643,13 +687,11 @@ class InsideGearPolicy:
                         "status": "no_pick_touchdown_contact",
                         "pick_touchdown": pick_td,
                     }
-                pick_backoff_pose = list(plan.pick_pose)
-                pick_backoff_pose[2] = float(pick_td["z_contact"]) + self.cfg.pick_backoff_m
-                print(
-                    f"      Backing up +{self.cfg.pick_backoff_m*1000:.1f} mm before grasping "
-                    f"(Z={pick_backoff_pose[2]*1000:.2f} mm)..."
+                self._safe_backoff_z(
+                    self.cfg.pick_backoff_m,
+                    pick_baseline,
+                    "Pick backoff",
                 )
-                self.cell.move_l(pick_backoff_pose, speed=self.cfg.speed_touchdown_m_s)
             else:
                 self._gate("Step 3/8: Descend vertically into gear bore")
                 print(f"[3/8] Descending into bore: {format_pose(plan.pick_pose)}")
@@ -734,20 +776,21 @@ class InsideGearPolicy:
             self.cell.move_l(plan.above_place, speed=self.cfg.speed_transit_m_s)
 
             # 7. Deposit descent with force-sensed bottom-out check
+            place_baseline: np.ndarray | None = None
             if self.cfg.use_force_touchdown and self.cfg.air_test_offset_m == 0.0:
                 self._gate("Step 7/8: Approach pre-touchdown and descend until bottom-out force")
                 print(f"[7/8] Approaching pre-touchdown: {format_pose(plan.pre_touchdown)}")
                 self.cell.move_l(plan.pre_touchdown, speed=self.cfg.speed_approach_m_s)
-                baseline, std = tare_wrench(self.cell, samples=5, delay_s=0.02)
+                place_baseline, std = tare_wrench(self.cell, samples=5, delay_s=0.02)
                 print(
-                    f"      Wrench tared: Fz0={baseline[2]:+.2f} N (std={std[2]:.2f} N); "
+                    f"      Wrench tared: Fz0={place_baseline[2]:+.2f} N (std={std[2]:.2f} N); "
                     f"descending until |dFz|>={self.cfg.touchdown_force_n:.1f} N..."
                 )
                 td = self._run_force_touchdown(
                     plan.place_pose,
                     plan.pre_touchdown[2],
                     plan.z_touchdown_floor,
-                    baseline,
+                    place_baseline,
                 )
 
                 print(
@@ -772,15 +815,10 @@ class InsideGearPolicy:
                 z_contact = float(self.cell.state()["tcp_pose"][2])
                 td = {"contact": False, "z_contact": z_contact, "dfz_n": 0.0, "steps": 0}
 
-            # 8. Exact Relax Sequence: +1 mm backoff -> contract fingers -> +20 cm vertical retract -> stop
-            self._gate("Step 8/8: Relax (+1 mm backoff -> contract fingers -> +20 cm up -> stop)")
-            backoff_pose = list(plan.place_pose)
-            backoff_pose[2] = z_contact + self.cfg.relax_backoff_m
-            print(
-                f"[8/8] Relaxing: backing off +{self.cfg.relax_backoff_m*1000:.1f} mm "
-                f"(Z={backoff_pose[2]*1000:.2f} mm)..."
-            )
-            self.cell.move_l(backoff_pose, speed=self.cfg.speed_touchdown_m_s)
+            # 8. Exact Relax Sequence: backoff -> contract fingers -> +20 cm vertical retract -> stop
+            self._gate("Step 8/8: Relax (backoff -> contract fingers -> +20 cm up -> stop)")
+            print("[8/8] Relaxing...")
+            self._safe_backoff_z(self.cfg.relax_backoff_m, place_baseline, "Relax backoff")
 
             print(f"      Contracting fingers to {self.cfg.insert_width_m*1000:.1f} mm...")
             self.cell.gripper_move(self.cfg.insert_width_m, self.cfg.release_force_n)
@@ -970,7 +1008,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--pick-backoff-mm", type=float, default=2.0, help="Upward backoff after pick bottom-out mm (default: 2.0)")
     p.add_argument("--z-search-start", type=float, default=None, help="Start Z (m) for 2D (x, y) force-sensed descent")
     p.add_argument("--z-search-floor", type=float, default=None, help="Hard floor Z (m) for 2D (x, y) force-sensed descent")
-    p.add_argument("--touchdown-force", type=float, default=5.0, help="Bottom-out |dFz| threshold N (default: 5)")
+    p.add_argument("--touchdown-force", type=float, default=10.0, help="Bottom-out |dFz| threshold N (default: 10.0)")
     p.add_argument("--touchdown-step-mm", type=float, default=1.5, help="Stepped touchdown increment mm (default: 1.5)")
     p.add_argument(
         "--touchdown-search-mm",
@@ -979,9 +1017,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="Max search travel below nominal place Z in mm (default: 20.0, clamped by calibrated surface_z)",
     )
     p.add_argument(
+        "--stepped-touchdown",
+        action="store_true",
+        help="Use stepped probe_surface_z instead of the default 100 Hz continuous force-stop move_l",
+    )
+    p.add_argument(
         "--continuous-force-stop",
         action="store_true",
-        help="Use smooth slow move_l + concurrent wrench thread calling cell.stop() instead of stepped descent",
+        help="(Default) Use smooth slow move_l + 100 Hz wrench thread calling cell.stop()",
     )
     p.add_argument(
         "--no-force-touchdown",
@@ -999,7 +1042,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--transit-z", type=float, default=None, help="Explicit absolute transit Z in m")
     p.add_argument("--speed-transit", type=float, default=0.08, help="Horizontal transit speed m/s (default: 0.08)")
     p.add_argument("--speed-approach", type=float, default=0.03, help="Vertical approach/lift speed m/s (default: 0.03)")
-    p.add_argument("--speed-touchdown", type=float, default=0.01, help="Touchdown/backoff speed m/s (default: 0.01)")
+    p.add_argument("--speed-touchdown", type=float, default=0.008, help="Touchdown speed m/s (default: 0.008)")
     p.add_argument("--relax-backoff-mm", type=float, default=1.0, help="Upward backoff before contracting fingers mm (default: 1.0)")
     p.add_argument("--relax-retract-cm", type=float, default=20.0, help="Final vertical retract above deposit cm (default: 20.0)")
 
@@ -1119,7 +1162,7 @@ def main(argv: list[str] | None = None) -> int:
         z_search_start_m=args.z_search_start,
         z_search_floor_m=args.z_search_floor,
         use_force_touchdown=not args.no_force_touchdown,
-        continuous_force_stop=args.continuous_force_stop,
+        continuous_force_stop=not args.stepped_touchdown,
         touchdown_step_m=args.touchdown_step_mm / 1000.0,
         touchdown_search_margin_m=args.touchdown_search_mm / 1000.0,
         touchdown_force_n=args.touchdown_force,

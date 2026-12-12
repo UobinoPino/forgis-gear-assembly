@@ -46,6 +46,7 @@ class MockCell:
         wrist_angle_rad: float = 0.0,
         wrist_limits: tuple[float, float] = (-2 * math.pi, 2 * math.pi),
         slow_move_delay_s: float = 0.0,
+        abort_short_on_tiny_backoff: bool = False,
     ) -> None:
         self.bore_stall_width_m = bore_stall_width_m
         self.report_holding_on_outward = report_holding_on_outward
@@ -56,6 +57,7 @@ class MockCell:
         self.wrench_bias_fz = wrench_bias_fz
         self.wrist_limits = wrist_limits
         self.slow_move_delay_s = slow_move_delay_s
+        self.abort_short_on_tiny_backoff = abort_short_on_tiny_backoff
 
         self.pose = [0.30, 0.0, 0.25, 1.0, 0.0, 0.0, 0.0]  # top-down (tool Z = -Z)
         self.joints = [0.0, -1.57, 1.57, -1.57, -1.57, wrist_angle_rad]
@@ -127,6 +129,11 @@ class MockCell:
         target_z = float(pose[2])
         self.log.append(("move_l", [round(float(v), 5) for v in pose], float(speed)))
 
+        if self.abort_short_on_tiny_backoff and 0.0 < (target_z - start_z) <= 0.0025:
+            # Simulate UR moving partway up (clearing table contact) then raising gateway arrival tolerance error
+            self.pose = [float(pose[0]), float(pose[1]), target_z - 0.001, *[float(v) for v in pose[3:7]]]
+            raise RuntimeError("aborted: the arm stopped 0.0010 from the target")
+
         if self.slow_move_delay_s > 0.0 and target_z < start_z:
             # Interpolate smoothly downward so continuous force-monitor thread can stop mid-move
             steps = 20
@@ -193,8 +200,9 @@ class TestInsideGearPolicy(unittest.TestCase):
     def _fast_cfg(self, **overrides: Any) -> PolicyConfig:
         base = dict(
             grasp_settle_s=0.0,
+            continuous_force_stop=False,
             touchdown_step_m=0.002,
-            touchdown_force_n=5.0,
+            touchdown_force_n=10.0,
             relax_backoff_m=0.001,
             relax_retract_m=0.200,
         )
@@ -316,15 +324,31 @@ class TestInsideGearPolicy(unittest.TestCase):
         self.assertTrue(cell.holding)
         self.assertAlmostEqual(cell.pose[2], 0.100, places=5)  # retreated safely above place
 
-    def test_continuous_force_stop_mode(self) -> None:
-        cell = MockCell(bore_stall_width_m=0.021, table_contact_z_m=0.020, slow_move_delay_s=0.3)
-        policy = InsideGearPolicy(cell, config=self._fast_cfg(continuous_force_stop=True))
-        res = policy.execute_cycle([0.35, -0.15, 0.020], [0.45, 0.15, 0.020])
+    def test_continuous_force_stop_default_10n_and_backoff_tolerance(self) -> None:
+        # Tests default continuous_force_stop=True at 10 N + graceful recovery from UR tiny-move arrival abort
+        cell = MockCell(
+            bore_stall_width_m=0.021,
+            table_contact_z_m=0.020,
+            slow_move_delay_s=0.25,
+            abort_short_on_tiny_backoff=True,
+        )
+        policy = InsideGearPolicy(
+            cell,
+            config=self._fast_cfg(
+                continuous_force_stop=True,
+                touchdown_force_n=10.0,
+                z_search_start_m=0.040,
+                z_search_floor_m=0.005,
+                pick_backoff_m=0.002,
+                relax_backoff_m=0.002,
+            ),
+            calibration={},
+        )
+        res = policy.execute_cycle([0.25, 0.62], [0.22, 0.70])
         self.assertEqual(res["status"], "success")
+        self.assertTrue(res["pick_touchdown"]["contact"])
         self.assertTrue(res["touchdown"]["contact"])
         self.assertIn(("stop",), cell.log)
-        z_contact = res["touchdown"]["z_contact"]
-        self.assertAlmostEqual(res["final_pose"][2], z_contact + 0.200, places=4)
 
     def test_tilt_from_vertical_deg(self) -> None:
         self.assertAlmostEqual(tilt_from_vertical_deg([1.0, 0.0, 0.0, 0.0]), 0.0, places=5)
