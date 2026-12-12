@@ -65,13 +65,14 @@ def main() -> None:
         image = cv2.imread(str(f))
         h, w = image.shape[:2]
         lines = [f"{CLASSES.index(p.cls)} {p.u / w:.6f} {p.v / h:.6f} {p.w / w:.6f} {p.h / h:.6f}" for p in parts]
-        (out / "labels" / split / f"{stem}.txt").write_text("\n".join(lines) + ("\n" if lines else ""))
+        (out / "labels" / split / f"{stem}.txt").write_text("\n".join(lines) + ("\n" if lines else ""), newline="\n")
         cv2.imwrite(str(looks / f"{stem}.jpg"), draw(image, parts, [], lambda x, y: (x, y)))
         print(f"{split:5s} {stem}: {len(parts)} boxes")
-    (out / "classes.txt").write_text("\n".join(CLASSES) + "\n")
+    (out / "classes.txt").write_text("\n".join(CLASSES) + "\n", newline="\n")
     val = "images/val" if n_val else "images/train"  # too few photos to keep some apart: check on the training ones
     (out / "data.yaml").write_text(  # no path: Ultralytics takes this file's folder
-        f"train: images/train\nval: {val}\nnames:\n" + "".join(f"  {i}: {c}\n" for i, c in enumerate(CLASSES))
+        f"train: images/train\nval: {val}\nnames:\n" + "".join(f"  {i}: {c}\n" for i, c in enumerate(CLASSES)),
+        newline="\n",
     )
     print(f"{len(files)} photos -> {out} ({n_val} for validation); the guesses drawn: {looks}")
     print("Correct the boxes before training on them: a wrong box taught is worse than none.")

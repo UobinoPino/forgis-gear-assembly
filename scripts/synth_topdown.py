@@ -524,7 +524,7 @@ def _make_chunk(job):
         jpg, lines, gt = make_image(rng, _WORKER["sprites"], _WORKER["sheet"])
         name = f"{split}_{i:05d}"
         (out / "images" / split / f"{name}.jpg").write_bytes(jpg.tobytes())
-        (out / "labels" / split / f"{name}.txt").write_text("\n".join(lines) + ("\n" if lines else ""))
+        (out / "labels" / split / f"{name}.txt").write_text("\n".join(lines) + ("\n" if lines else ""), newline="\n")
         (out / "gt" / split / f"{name}.json").write_text(json.dumps(gt))
     return stop - start
 
@@ -605,7 +605,8 @@ def main():
     (args.out / "data.yaml").write_text(  # no path: Ultralytics then takes this file's folder, on any machine
         "train: images/train\nval: images/val\ntest: images/test\n"
         + "names:\n"
-        + "".join(f"  {i}: {c}\n" for i, c in enumerate(CLASSES))
+        + "".join(f"  {i}: {c}\n" for i, c in enumerate(CLASSES)),
+        newline="\n",
     )
     print("wrote", args.out / "data.yaml")
 
