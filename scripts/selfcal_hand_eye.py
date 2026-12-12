@@ -1,7 +1,7 @@
 """Refine the camera's place on the tool (hand-eye) from survey photos of parts that stood still (forgis_team.selfcal).
 
     python scripts/selfcal_hand_eye.py data/captures/bench_1            # fit, checked on photos it did not use
-    python scripts/selfcal_hand_eye.py data/captures/bench_1 --write    # and write calibration/cam2/hand_eye_refined.json
+    python scripts/selfcal_hand_eye.py data/captures/bench_1 data/captures/bench_2_low --intrinsics --write
     python scripts/selfcal_hand_eye.py --synthetic data/synth_multiview # the method checked on synthetic layouts: a
                                                                         #   known error put into the calibration, found?
 
@@ -62,21 +62,51 @@ def describe(fit, intrinsics):
 
 
 def real(args):
+    from forgis_team.selfcal import Obs
+
     cal = Calibration.load(refined=False)  # always from the board's calibration
     ortho = Ortho.load()
     ortho.cal = cal
     loc = Locator(args.weights, ortho)
-    files = sorted(f for d in args.photos for f in Path(d).glob("cam2_*.jpg") if f.with_suffix(".json").exists())
-    items, poses = [], []
-    for f in files:
-        image, pose, width = load_photo(f)
-        view = ortho.rectify(image, pose, width)
-        items.append((view, loc.detector.detect([view.image])[0]))
-        poses.append(pose)
-    parts, views = locate(loc, items)
-    obs = observations(parts, views, poses, cal, ortho)
-    print(f"{len(files)} photos, {len(parts)} parts, {len(obs.w)} whole sightings")
-    halves_check(obs, poses, cal, ortho, args.intrinsics)
+    sessions, poses, files = [], [], []
+    for folder in args.photos:  # each folder a session: its parts merged on their own (they may have moved since)
+        fs = sorted(f for f in Path(folder).glob("cam2_*.jpg") if f.with_suffix(".json").exists())
+        items, ps = [], []
+        for f in fs:
+            image, pose, width = load_photo(f)
+            view = ortho.rectify(image, pose, width)
+            items.append((view, loc.detector.detect([view.image])[0]))
+            ps.append(pose)
+        parts, views = locate(loc, items)
+        o = observations(parts, views, ps, cal, ortho)
+        sessions.append((Path(folder).name, o, len(poses)))
+        poses += ps
+        files += fs
+        print(f"{Path(folder).name}: {len(fs)} photos, {len(parts)} parts, {len(o.w)} whole sightings")
+    photo, part, uv, z, w, which = [], [], [], [], [], []
+    base = 0
+    for k, (_, o, first) in enumerate(sessions):
+        photo.append(o.photo + first)
+        part.append(o.part + base)
+        uv.append(o.uv)
+        z.append(o.z)
+        w.append(o.w)
+        which.append(np.full(len(o.w), k))
+        base += o.part.max() + 1
+    obs = Obs(*(np.concatenate(a) for a in (photo, part, uv, z, w)))
+    which = np.concatenate(which)
+    if len(sessions) > 1:  # the real check: fitted on one session, measured on the others
+        for k, (name, _, _) in enumerate(sessions):
+            fit = refine(obs.subset(which == k), poses, cal, ortho, args.intrinsics)
+            test = obs.subset(which != k)
+            b = spread(test, poses, cal.tcp_T_camera, ortho, cal.K, cal.D)
+            a = spread(test, poses, fit.tcp_T_camera, ortho, fit.K, fit.D)
+            print(
+                f"  fit on {name}: {describe(fit, args.intrinsics)}; on the other session(s) the spread goes from "
+                f"{b[0]:.2f} (p90 {b[1]:.2f}) to {a[0]:.2f} (p90 {a[1]:.2f}) mm"
+            )
+    else:
+        halves_check(obs, poses, cal, ortho, args.intrinsics)
     fit = refine(obs, poses, cal, ortho, args.intrinsics)
     print(f"all photos: {describe(fit, args.intrinsics)}; spread {fit.rms_before:.2f} -> {fit.rms_after:.2f} mm (rms)")
     if args.write:

@@ -1,0 +1,21 @@
+# the synthetic images and the real bench_2_low orthophotos (listed ten times: 500 of 2900), validated on
+# real_ortho_v1 (bench_1: another session, another layout)
+train:
+  - images/train
+  - ../real_ortho_v2/images/val
+  - ../real_ortho_v2/images/val
+  - ../real_ortho_v2/images/val
+  - ../real_ortho_v2/images/val
+  - ../real_ortho_v2/images/val
+  - ../real_ortho_v2/images/val
+  - ../real_ortho_v2/images/val
+  - ../real_ortho_v2/images/val
+  - ../real_ortho_v2/images/val
+  - ../real_ortho_v2/images/val
+val: ../real_ortho_v1/images/val
+test: images/test
+names:
+  0: carrier
+  1: ring
+  2: gear
+  3: peg

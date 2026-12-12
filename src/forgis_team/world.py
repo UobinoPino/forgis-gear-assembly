@@ -177,8 +177,8 @@ class Locator:
         """All the photos' parts (look()'s results, or their Seen lists) as one list: a part a cluster of sightings of
         the same type closer than 4 cm (carriers, rings), 1.5 cm (gears) or 1 cm (pegs) to its best one; then the
         kits, the carriers and what sits on them. With look()'s results (their views known) a part is dropped when
-        its axis is off the table, or when fewer than min_share of the photos that saw its place found it: a glint,
-        a shadow, something at the table's edge. self.dropped keeps them."""
+        less than half its radius is on the table (something dark past the table's edge), or when fewer than
+        min_share of the photos that saw its place found it (a glint, a shadow). self.dropped keeps them."""
         sightings, orthos = [], []
         for v in views:
             if isinstance(v, tuple):
@@ -218,7 +218,11 @@ class Locator:
             kept = []
             for p in parts:
                 could = sum(1 for o in orthos if sees(o, p.x, p.y))
-                if not (x0 - 0.005 <= p.x <= x1 + 0.005 and y0 - 0.005 <= p.y <= y1 + 0.005):
+                # at least half its radius on the table: the window's far and side edges are the table's (a dark
+                # thing past them is not a part); its near edge is only where the photos stop being useful
+                d = KITS[p.kit_size].diameter(p.cls) if p.kit_size in KITS else p.d
+                r = (d if not math.isnan(d) else {"carrier": 130, "ring": 130, "gear": 41, "peg": 21.5}[p.cls]) / 4000
+                if not (x0 + r <= p.x <= x1 - r and y0 - 0.005 <= p.y <= y1 - r):
                     p.note = (p.note + "; " if p.note else "") + "off the table"
                     self.dropped.append(p)
                 elif could >= 4 and p.views < min_share * could:

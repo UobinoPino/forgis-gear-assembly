@@ -248,6 +248,18 @@ python scripts/locate_world.py data/captures/bench_1      # photos -> data/world
   `calibration/cam2/refined.json`, which `Calibration.load()` uses (delete it to go back to the board's). With it a
   part's spread across the bench photos is 0.60 mm (median; 1.15 before), the diameters stay within 1 % of the
   kits'. What it cannot see is a shift of everything alike: the fingertip check on the robot says that.
+  Checked across sessions (each folder's parts merged on their own: they moved in between): fitted on bench_1, the
+  evening's bench_2_low spread goes from 2.25 to 1.58 mm rms; fitted on bench_2_low, bench_1's from 1.46 to 1.03.
+  `refined.json` is now the fit on both (focal +1.7 %, the camera 6.4 mm further back along its axis, 0.46 deg).
+- cam2's exposure (read on /cameras/settings and /cameras/cam2/stats through the Foxglove bridge): auto exposure
+  at its 48 ms cap (cell.yaml's ExposureAutoUpperLimit), auto gain climbing (12.4 dB at the node's start): the
+  black gripper is 39 % of the frame, so the white table is saturated in 98-99 % of its pixels, from 31 cm as from
+  38 cm. Light colours come out pale; every part is still read as its colour. The teams' gateway cannot change it:
+  it takes the cell's profile on the Jetson (`~/cell/cells/UR12e_1/cell.yaml`, cam2's settings) and a cell restart.
+- Fine-tuning on real photos: `datasets/real_ortho_v2` (the evening's 50-photo survey, consensus labels) and
+  `datasets/gears_ortho_v2/data_finetune.yaml` (the synthetic images plus the real ones listed ten times, validated
+  on bench_1's `real_ortho_v1`): `python scripts/train_yolo.py --data datasets/gears_ortho_v2/data_finetune.yaml
+  --model models/gears_ortho_v2.pt --imgsz 1216 --device 0 --epochs 40 --name gears_ortho_v3`.
 - `locate_world.py` drops a part whose axis is off the table, or that fewer than a quarter of the photos that saw
   its place found (a glint, the table's edge).
 - A close look before acting (`forgis_team.closeup`, `scripts/closeup.py`, nothing moves yet): `closeup_pose` puts
@@ -275,7 +287,7 @@ python scripts/locate_world.py data/captures/bench_1      # photos -> data/world
   further from the camera's foot, the more of a part's wall shows), exposure, blur and noise, then rectified by the
   same code. A box is the part as it shows, wall included.
 - The colours: `forgis_team.kit.COLOUR_KIT`, measured on the bench (`locate_world.py --measure` and the carriers'
-  peg spacing): black 140, red 130, green 130; yellow not yet seen. A ring's or carrier's kit comes from its size
+  peg spacing): black 140, red 130, green 130, yellow 150. A ring's or carrier's kit comes from its size
   (10 mm from kit to kit), a gear's from its colour, or from the rings and carriers of its colour on the bench.
 
 ## Layout
