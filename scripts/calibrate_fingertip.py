@@ -194,6 +194,11 @@ def run(args, n: np.ndarray, d: float) -> list:
     if state.get("mode") != "ready":
         raise SystemExit(f"the robot is {state.get('mode')!r}, not 'ready'")
     start = state["tcp_pose"]
+    print(
+        f"start: the tool (TCP) at x {start[0]:.3f}  y {start[1]:.3f}  z {start[2]:.3f} m; the surface at z {d / n[2]:.3f} m"
+    )
+    if box and not inside(start, box, margin=0.0):
+        raise SystemExit(f"the start is outside the workspace {box}: no move would be accepted from here")
     down = -float(n @ quat_to_matrix(start[3:])[:, 2])
     if down < math.cos(math.radians(10)):
         raise SystemExit(f"the tool is {math.degrees(math.acos(max(-1.0, min(1.0, down)))):.0f} deg off straight down")
@@ -211,7 +216,7 @@ def run(args, n: np.ndarray, d: float) -> list:
         limit = WORKSPACE_REFUSAL.search(str(e))
         if limit:
             box[limit[1]] = (float(limit[3]), float(limit[4]))
-            print(f"  outside the cell's workspace: {limit[1]} kept within {limit[3]} .. {limit[4]} m from now on")
+            print(f"  refused: {e}")
         return bool(limit)
 
     try:
@@ -222,9 +227,12 @@ def run(args, n: np.ndarray, d: float) -> list:
             learn(e)
             first = None
         if first is None:
+            now = cell.state()["tcp_pose"][2]
             print(
-                "no contact under the start: start lower; or the workspace's z limit keeps the tool off the board: "
-                "lay a flat stiff block of known height on it and add --block <height in m>"
+                f"no contact under the start (the tool went from z {start[2]:.3f} m down by at most "
+                f"{1000 * args.first_drop:.0f} mm; it is at z {now:.3f} m now): start with the tip nearer the surface; "
+                "or, if the cell refused a z under its limit, lay a flat stiff block of known height on the board "
+                "and add --block <height in m>"
             )
             return []
         touches.append(first)

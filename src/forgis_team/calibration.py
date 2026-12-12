@@ -88,6 +88,27 @@ class Calibration:
         x, y = cv2.fisheye.undistortPoints(p, self.K, self.D)[0, 0]
         return np.array([x, y, 1.0])
 
+    def undistort_points(self, points, width: int | None = None) -> np.ndarray:
+        """Pixels of the camera's image (N x 2) as pixels of the same view without the lens's distortion (an ideal
+        pinhole camera with the same K, see undistort_image): there, straight things are straight. For a line or a
+        contour, undistort its points (many along it), never just its two ends' equation: it is curved in the image."""
+        import cv2
+
+        scale = self.width / (width or self.width)
+        p = (np.asarray(points, np.float64).reshape(-1, 1, 2) + 0.5) * scale - 0.5
+        out = cv2.fisheye.undistortPoints(p, self.K, self.D, P=self.K).reshape(-1, 2)
+        return (out + 0.5) / scale - 0.5
+
+    def undistort_image(self, image: np.ndarray) -> np.ndarray:
+        """The image without the lens's distortion, same size (its far corners are lost: the lens sees wider than
+        a flat image can hold). Pixels of this image match undistort_points()."""
+        import cv2
+
+        scale = image.shape[1] / self.width
+        K = self.K.copy()
+        K[:2] = (K[:2] + [[0, 0, 0.5]] * 2) * scale - [[0, 0, 0.5]] * 2  # the same lens at this image's size
+        return cv2.fisheye.undistortImage(image, K, self.D, Knew=K)
+
     def pixel_to_base(self, u: float, v: float, tcp_pose, z: float, width: int | None = None) -> np.ndarray:
         """The point of the horizontal plane at height z (base frame, m) that the pixel shows, with the tool at
         tcp_pose when the image was taken."""
