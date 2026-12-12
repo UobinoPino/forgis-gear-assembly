@@ -24,6 +24,9 @@ data/
 runs/
 outputs/
 *.mcap
+knowledge_base
+*.jpg
+*.code-workspace
 
 # Official cell-api examples, downloaded by scripts/fetch_examples.py
 examples/cell_api/
@@ -31,3 +34,4 @@ examples/cell_api/
 # OS
 .DS_Store
 Thumbs.db
+cam2.jpg
