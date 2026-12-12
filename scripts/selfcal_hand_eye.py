@@ -136,6 +136,7 @@ def synthetic(args):
     ortho.cal = cal
     loc = Locator.__new__(Locator)
     loc.ortho = ortho
+    loc.kits_by_colour = False  # the synthetic kits' colours are random
     loc.detector = PartsDetector(args.weights, imgsz=1216, conf=0.35)
     folder = Path(args.synthetic)
     groups = {}

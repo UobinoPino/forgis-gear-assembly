@@ -117,6 +117,10 @@ class WorldPart:
 
 
 class Locator:
+    # a part's kit from its colour (this bench: kit.COLOUR_KIT); False where colours say nothing of sizes (the
+    # synthetic images): a ring's or carrier's size decides then, as kit_of did before 2026-12-13
+    kits_by_colour = True
+
     def __init__(self, weights, ortho: Ortho | None = None, imgsz: int = 1216, conf: float = 0.35):
         self.ortho = ortho or Ortho.load()
         self.detector = PartsDetector(weights, imgsz=imgsz, conf=conf)
@@ -288,7 +292,25 @@ class Locator:
             if s.colour != "unknown":
                 votes[s.colour] = votes.get(s.colour, 0.0) + s.weight * s.colour_share
         colour = max(votes, key=votes.get) if votes else "unknown"
-        kit, note = kit_of(c[0].cls, colour, d)
+        kit, note = kit_of(c[0].cls, colour, d, by_colour=self.kits_by_colour)
+        spread_from = [(s.x, s.y) for s in use]
+        if c[0].cls in ("ring", "carrier") and kit is not None and self.kits_by_colour and " mm says " in note:
+            # its boxes are not its kit's size (a shadow in them, or labels drawn from such boxes): its place and
+            # size from its own colour's pixels instead, where it has one (not black: its shadow is dark too)
+            top = RING_H if c[0].cls == "ring" else kit.plate_top
+            got = []
+            for s in use:
+                cb = colour_box(s.view, s.box, colour) if s.view is not None and s.whole else None
+                if cb is not None:
+                    sx, sy, rx, ry = solve_box(s.view, cb, s.base / 1000, (s.base + top) / 1000)
+                    got.append((sx, sy, 1000 * (rx + ry), s.weight))
+            if len(got) >= 3:
+                g = np.array(got)
+                gx, gy = (float(np.average(g[:, i], weights=g[:, 3])) for i in (0, 1))
+                gd = float(weighted_median(g[:, 2], g[:, 3]))
+                note += f"; by its {colour} pixels {gd:.0f} mm, {1000 * math.hypot(gx - x, gy - y):.1f} mm from its boxes'"
+                x, y, d, w = gx, gy, gd, g[:, 3]
+                spread_from = [(r[0], r[1]) for r in got]
         base = c[0].base
         height = {"carrier": kit.peg_top if kit else PEG_TOP, "ring": RING_H, "gear": GEAR_THICKNESS, "peg": 0.0}[
             c[0].cls
@@ -297,7 +319,7 @@ class Locator:
             base, height = 0.0, kit.peg_top if kit else PEG_TOP
         n, dd = self.ortho.n, self.ortho.d
         table_z = (dd - n[0] * x - n[1] * y) / n[2]
-        spread = math.sqrt(np.average([(s.x - x) ** 2 + (s.y - y) ** 2 for s in use], weights=w)) * 1000
+        spread = math.sqrt(np.average([(sx - x) ** 2 + (sy - y) ** 2 for sx, sy in spread_from], weights=w)) * 1000
         return WorldPart(
             c[0].cls,
             x,
@@ -379,23 +401,58 @@ def weighted_median(values, weights):
     return v[np.searchsorted(np.cumsum(w), 0.5 * w.sum())]
 
 
-def kit_of(cls: str, colour: str, d_mm: float) -> tuple[Kit | None, str]:
-    """The kit: by colour (COLOUR_KIT), checked by the diameter; a ring's or carrier's diameter wins over its colour
-    when they disagree (10 mm apart from kit to kit), a gear's colour wins (2 to 4 mm apart)."""
-    by_colour = KITS.get(COLOUR_KIT.get(colour, 0))
+def kit_of(cls: str, colour: str, d_mm: float, by_colour: bool = True) -> tuple[Kit | None, str]:
+    """The kit: by colour (COLOUR_KIT), the diameter only checks it (a note when they disagree); by size only when the
+    colour is unknown, or for a ring or carrier when by_colour is False (colours that say nothing of sizes). A ring's or carrier's size used to win: at the new exposure the green 130 ring read 135-139 mm
+    (its shadow in the detector's box, then labels drawn from that), a ruler said 130 and its green pixels 130.
+    A colour is a vote over every view; a size rides on the detector's boxes."""
+    colour_kit = KITS.get(COLOUR_KIT.get(colour, 0))
     if cls == "peg" or math.isnan(d_mm):
-        return by_colour, "" if by_colour else "no colour, no size"
+        return colour_kit, "" if colour_kit else "no colour, no size"
     by_size, off = nearest_kit(cls, d_mm)
-    if cls in ("ring", "carrier"):
+    if not by_colour and cls in ("ring", "carrier"):  # sizes decide (colours random, as in the synthetic images)
         if abs(off) < 5:
-            note = "" if by_colour in (None, by_size) else f"colour says {by_colour.size}, size {by_size.size}"
-            return by_size, note
-        return by_colour, f"size {d_mm:.0f} mm fits no kit"
-    if by_colour is None:
-        return by_size, "gear sized, no colour"
-    if abs(d_mm - by_colour.gear_d) > abs(off) + 2:
-        return by_colour, f"looks like a {by_size.size} gear ({d_mm:.0f} mm)"
-    return by_colour, ""
+            return by_size, "" if colour_kit in (None, by_size) else f"colour says {colour_kit.size}, size {by_size.size}"
+        return colour_kit, f"size {d_mm:.0f} mm fits no kit"
+    if colour_kit is None:
+        if cls in ("ring", "carrier") and abs(off) >= 5:
+            return None, f"no colour, size {d_mm:.0f} mm fits no kit"
+        return by_size, f"{cls} sized, no colour"
+    if cls in ("ring", "carrier"):
+        if abs(d_mm - colour_kit.diameter(cls)) > 5:
+            return colour_kit, f"size {d_mm:.0f} mm says {by_size.size}"
+        return colour_kit, ""
+    if abs(d_mm - colour_kit.gear_d) > abs(off) + 2:
+        return colour_kit, f"looks like a {by_size.size} gear ({d_mm:.0f} mm)"
+    return colour_kit, ""
+
+
+def colour_box(view: View, box, colour: str, margin: int = 12):
+    """The box (u0, v0, u1, v1 px) of the biggest blob of a red, green or yellow part's own colour in and around its
+    detector box (by hue, as colour_of): the part without its shadow. None for black (its shadow is dark too) or
+    when there is none."""
+    import cv2
+
+    if colour not in ("red", "green", "yellow"):
+        return None
+    hh, ww = view.image.shape[:2]
+    u0, v0 = max(int(box[0]) - margin, 0), max(int(box[1]) - margin, 0)
+    u1, v1 = min(math.ceil(box[2]) + margin, ww), min(math.ceil(box[3]) + margin, hh)
+    if u1 - u0 < 4 or v1 - v0 < 4:
+        return None
+    crop = view.image[v0:v1, u0:u1]
+    hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV).astype(np.int16)
+    h, v = hsv[..., 0], hsv[..., 2]
+    c = crop.max(axis=2).astype(np.int16) - crop.min(axis=2).astype(np.int16)
+    coloured = (c >= np.maximum(18, v // 4)) & ~((h > 95) & (h < 140) & (c < 45))
+    hue = {"red": (h >= 160) | (h <= 10), "green": (h >= 35) & (h <= 95), "yellow": (h >= 11) & (h < 35)}[colour]
+    mask = cv2.morphologyEx((coloured & hue).astype(np.uint8), cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+    n, _, st, _ = cv2.connectedComponentsWithStats(mask)
+    if n < 2:
+        return None
+    i = 1 + int(np.argmax(st[1:, 4]))
+    x, y, w, hgt, _ = st[i]
+    return u0 + x, v0 + y, u0 + x + w, v0 + y + hgt
 
 
 def colour_of(view: View, box) -> tuple[str, float]:

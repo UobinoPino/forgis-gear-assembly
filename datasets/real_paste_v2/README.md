@@ -8,6 +8,7 @@ filled in from the table around it, cv2.inpaint; its shadow stays: a place where
 cut-outs are tried, pasted as in real_paste_v1. So the backgrounds differ from version to version, and the scenes
 are denser. Boxes from the geometry, as everywhere.
 
-960 images, 4137 parts taken away, 7738 cut-outs pasted; boxes: carrier 1689, ring 1719, gear 16025, peg 4621.
+960 images, 4123 parts taken away, 7784 cut-outs pasted; boxes: carrier 1704, ring 1698, gear 16114, peg 4662
+(made again on 2026-12-13 from layouts A and B relabelled: the green ring 130, not 140).
 
 `data_mix2.yaml`: this, real_paste_v1 and the synthetic images, validated on real_ortho_v3_val.

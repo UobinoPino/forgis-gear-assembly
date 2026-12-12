@@ -9,3 +9,7 @@ Each layout's photos rectified onto the table (`forgis_team.ortho`, calibration 
 labelled by what they agree on (`scripts/locate_world.py data/captures/bench_3a --labels datasets/real_ortho_v3`,
 then bench_3b; detector `models/gears_ortho_v3.pt`): 1266 boxes. Its sibling `real_ortho_v3_val` (layout C) is kept
 apart to validate on. `gears_ortho_v2/data_finetune_v4.yaml` trains on these (listed eight times).
+
+Labels made again on 2026-12-13 with gears_ortho_v4 and every part's kit from its colour: the green ring is 130, not
+140 (the earlier labels drew it from the detector's oversized boxes, its shadow in them), and placed by its green
+pixels (6-7 mm from where the boxes put it). 1266 boxes.

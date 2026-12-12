@@ -72,8 +72,9 @@ KITS = {
 # (130); green ring 131.7, carrier 126.7 (washed out), gears 40.0 (130). Two colours, one size; the carriers' peg
 # spacing says the same (red 54.6, green 54.4 mm; 53.7 in the 130 kit, 56.6 in the 140). Yellow (the evening's
 # survey, data/captures/bench_2_low): ring 148 mm, two adjacent pegs 62.6 mm apart: 150 (149 and 62.2). A gear's kit
-# comes from its colour (its sizes are only 2 to 4 mm apart from kit to kit), unless the bench's own rings and
-# carriers of that colour say otherwise.
+# comes from its colour (its sizes are only 2 to 4 mm apart from kit to kit). Rings and carriers too (world.kit_of):
+# measured with a ruler on 2026-12-13, rings green 130, black 140, red 130, yellow 149-150, though the detector
+# read the green one 139 at the new exposure (its shadow in the box; its green pixels say 130).
 COLOUR_KIT = {"black": 140, "red": 130, "green": 130, "yellow": 150}
 
 

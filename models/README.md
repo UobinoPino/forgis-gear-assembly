@@ -14,8 +14,10 @@
 
 - `gears_ortho_v4.pt` (the default now): gears_ortho_v3 fine-tuned on the synthetic images plus the real orthophotos
   at both exposures (`data_finetune_v4.yaml`: real_ortho_v2 and the new exposure's real_ortho_v3, layouts A and B),
-  Brev L40S, 2026-12-13 night. On layout C (`real_ortho_v3_val`, never trained on): P 0.986, R 0.997, mAP50 0.997,
-  mAP50-95 0.938 (v3 0.797); carriers 0.993, rings 0.986, gears 0.949, pegs 0.824. Merged over layout C's 25 photos
+  Brev L40S, 2026-12-13 night. On layout C (`real_ortho_v3_val`, never trained on, labels corrected after it was
+  trained): P 0.980, R 0.995, mAP50 0.997, mAP50-95 0.922 (v3 0.781); carriers 0.996, rings 0.876, gears 0.960,
+  pegs 0.857. Its training labels made the green 130 ring a 140 one: it draws that ring's box ~10 mm too big
+  (`locate_world` puts it right by its green pixels). Merged over layout C's 25 photos
   a part's spread is 0.40 mm (median), 1.00 mm (p90) (v3: 1.00, 1.93); diameters at the kits' (carriers 140.3,
   130.3, 130.3, 148.7; gears 43.0, 41.2-41.3, 47.1). On bench_1 (old exposure) 0.60 / 1.00 mm, as v3: it has not
   forgotten the old photos. `gears_ortho_v4_results.png`: its curves.
