@@ -26,6 +26,9 @@ outputs/
 *.mcap
 knowledge_base
 *.jpg
+# ...except the datasets the team keeps in git (their caches stay out)
+!datasets/**/*.jpg
+datasets/**/*.cache
 *.code-workspace
 
 # Official cell-api examples, downloaded by scripts/fetch_examples.py

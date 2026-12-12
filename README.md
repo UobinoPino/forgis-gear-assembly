@@ -175,11 +175,42 @@ Rules for the shared instance:
 - One folder or branch per person, so nobody overwrites anyone else's work.
 - It uses credits while running: stop it when nobody is training.
 
+## 8. Finding the parts (YOLO)
+
+A detector for the parts seen from above: carrier, ring, gear (planets and the sun are the same part) and peg (a
+carrier's peg with nothing on it). It learns from synthetic images made from the organisers' CAD; then
+`forgis_team.parts.interpret` turns its boxes into millimetres, the kit size, each carrier's centre and turn (fitted to
+its pegs) and what already sits on it. The kits' measures are in `forgis_team.kit`.
+
+```bash
+pip install -e ".[vision]"                                     # Ultralytics (YOLO) and SciPy
+python scripts/train_yolo.py --epochs 12 --imgsz 512           # on datasets/gears_synth_v1; CPU: ~8 min an epoch
+python scripts/locate_parts.py --eval datasets/gears_synth_v1  # error in mm on the synthetic test images
+python scripts/locate_parts.py --images frames/ --imgsz 1024   # photos: overlays in runs/gears_v1/located/
+```
+
+- `datasets/gears_synth_v1/` (in git, its README says what is in it): 1600 images with boxes and ground truth.
+  `python scripts/synth_topdown.py` makes them again or a new set; it needs the organisers' CAD folder (`TEAM_CAD_DIR`
+  in `.env`, else `data/cad/`).
+- On a GPU (Brev): `python scripts/train_yolo.py --device 0 --epochs 100`.
+- Real photos, to train on them too: `python scripts/capture_images.py` (moves nothing: Enter for each photo, saved
+  with the robot's pose in `data/captures/`), then `python scripts/prelabel.py data/captures/<session> --name real_v1`
+  writes `datasets/real_v1/` with the detector's boxes: correct them in CVAT, Label Studio or Roboflow, then train.
+- Photos larger than the training images (cam2 gives 2048 x 1536) need a larger `--imgsz` (1024 or more), so that the
+  parts keep about the size in pixels they had in training.
+- On the robot, `to_mm` comes from the calibration: `Calibration.pixel_to_base(u, v, tcp_pose, z)` at the parts'
+  height, times 1000.
+
 ## Layout
 
 ```
 src/forgis_team/config.py   reads .env, paths relative to the repository, opens the Cell
-scripts/                    hello_cell, check_cell, fetch_examples
+src/forgis_team/kit.py      the gear kits' measures (from the CAD)
+src/forgis_team/parts.py    the parts detector's boxes -> parts in mm, kit size, carriers and what sits on them
+scripts/                    hello_cell, check_cell, fetch_examples; synth_topdown, train_yolo, locate_parts,
+                            capture_images, prelabel
+datasets/                   datasets kept in git (images, labels)
+runs/                       training runs and weights (ignored by git)
 tests/                      offline checks of the setup
 examples/cell_api/          official examples, downloaded (ignored by git)
 data/                       images, episodes, outputs (ignored by git)
