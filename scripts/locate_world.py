@@ -141,10 +141,12 @@ def main() -> None:
     for f in files:
         image, pose, width = load_photo(f)
         view, seen = loc.look(image, pose, width)
-        views.append(seen)
+        views.append((view, seen))
         orthos.append(view)
         cv2.imwrite(str(out / f"{f.stem}_world.jpg"), draw(view, seen))
     parts, carriers = loc.merge(views)
+    for p in loc.dropped:
+        print(f"dropped: {p.cls} {p.colour} at ({p.x:.4f}, {p.y:.4f}), {p.note}")
 
     print(
         f"\n{'part':8s} {'colour':7s} {'kit':>4s} {'x m':>8s} {'y m':>7s} {'z_top':>6s} {'d mm':>6s} {'views':>5s}"
@@ -207,7 +209,7 @@ def main() -> None:
         print("\ndiameters by colour (every whole sighting, mm): median, spread, count")
         for cls in ("carrier", "ring", "gear"):
             for colour in ("black", "red", "green", "yellow", "unknown"):
-                ds = [s.d for v in views for s in v if s.cls == cls and s.colour == colour and not math.isnan(s.d)]
+                ds = [s.d for _, v in views for s in v if s.cls == cls and s.colour == colour and not math.isnan(s.d)]
                 if ds:
                     q = np.percentile(ds, [25, 50, 75])
                     print(f"  {cls:8s} {colour:7s} {q[1]:6.1f}  ({q[0]:.1f} .. {q[2]:.1f})  n {len(ds)}")

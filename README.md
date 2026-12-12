@@ -222,8 +222,16 @@ python scripts/locate_world.py data/captures/bench_1      # photos -> data/world
 
 - `data_realval.yaml` trains on the synthetic images and validates on `datasets/real_ortho_v1`: 28 real orthophotos
   of the bench labelled by what all of them agree on (`locate_world.py --labels`: the merged parts drawn back into
-  each photo), so the best weights are picked on real images. gears_v1 scores mAP50 0.86 (mAP50-95 0.62) there; its
-  weak point is recall (pegs 0.61, carriers 0.78). `data.yaml` validates on the synthetic val split instead.
+  each photo), so the best weights are picked on real images. `data.yaml` validates on the synthetic val split.
+- On it, gears_v1 scores mAP50 0.86, mAP50-95 0.62, recall 0.79; gears_ortho_v2 (YOLO26n, 2026-12-12 on a Brev
+  L40S: 18 s an epoch, best at epoch 50, stopped at 70) mAP50 0.97, mAP50-95 0.77, recall 0.95 (carriers 0.93 and
+  rings 0.96 mAP50-95). With it the bench's diameters land on the kits': black carrier 140.4 mm, red 130.3, black
+  ring 140.5, loose black gears 43.0-43.3; a part's position agrees across photos within 1-3 mm.
+- On a Brev instance `pip install -e ".[vision]"` can fail (an old pip, no editable install): `pip install ultralytics
+  scipy`, then run with `PYTHONPATH=src` and the Python that pip installed for (`/usr/bin/python3` if `python` is a
+  venv's). The weights stay in `runs/` (not in git): copy `runs/gears_ortho_v2/weights/best.pt` back by hand.
+- `locate_world.py` drops a part whose axis is off the table, or that fewer than a quarter of the photos that saw
+  its place found (a glint, the table's edge).
 
 - `locate_world.py` prints every part: type, colour, kit, `x`, `y` (its axis) and `z_top` (its top) in metres in the
   base frame, its diameter, in how many photos it was seen and how far apart those were; then each carrier's centre,

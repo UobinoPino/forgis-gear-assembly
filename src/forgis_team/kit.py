@@ -67,11 +67,12 @@ KITS = {
 }
 
 
-# Which colour is which kit on this cell's bench, measured on 28 photos (scripts/locate_world.py --measure): a
-# carrier's adjacent pegs are 53.7 mm apart in the 130 kit, 56.6 in the 140: black 55.8 (140), red 54.6 and green
-# 54.4 (both 130: two colours, one size). Yellow was not on the bench: its kit comes from its ring's or carrier's
-# size. A gear's kit comes from its colour (its sizes are only 2 to 4 mm apart from kit to kit), unless the bench's
-# own rings and carriers of that colour say otherwise (forgis_team.world).
+# Which colour is which kit on this cell's bench, measured on 28 photos (scripts/locate_world.py --measure, model
+# gears_ortho_v2): black carrier 140.4 mm, ring 140.5, loose gears 43.0-43.3 (140); red carrier 130.3, gears 40.5
+# (130); green ring 131.7, carrier 126.7 (washed out), gears 40.0 (130). Two colours, one size; the carriers' peg
+# spacing says the same (red 54.6, green 54.4 mm; 53.7 in the 130 kit, 56.6 in the 140). Yellow was not on the
+# bench: its kit comes from its ring's or carrier's size. A gear's kit comes from its colour (its sizes are only
+# 2 to 4 mm apart from kit to kit), unless the bench's own rings and carriers of that colour say otherwise.
 COLOUR_KIT = {"black": 140, "red": 130, "green": 130}
 
 

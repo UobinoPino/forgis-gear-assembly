@@ -165,13 +165,19 @@ class Locator:
         s.x, s.y, rx, ry = solve_box(view, s.box, z_bottom_mm / 1000, z_top_mm / 1000)
         s.d = (rx + ry) * 1000 if s.whole else math.nan
 
-    def merge(self, views) -> tuple[list[WorldPart], list[Carrier]]:
+    def merge(self, views, min_share: float = 0.25) -> tuple[list[WorldPart], list[Carrier]]:
         """All the photos' parts (look()'s results, or their Seen lists) as one list: a part a cluster of sightings of
         the same type closer than 4 cm (carriers, rings), 1.5 cm (gears) or 1 cm (pegs) to its best one; then the
-        kits, the carriers and what sits on them."""
-        sightings = []
+        kits, the carriers and what sits on them. With look()'s results (their views known) a part is dropped when
+        its axis is off the table, or when fewer than min_share of the photos that saw its place found it: a glint,
+        a shadow, something at the table's edge. self.dropped keeps them."""
+        sightings, orthos = [], []
         for v in views:
-            sightings += v[1] if isinstance(v, tuple) else v
+            if isinstance(v, tuple):
+                orthos.append(v[0])
+                sightings += v[1]
+            else:
+                sightings += v
         sightings.sort(key=lambda s: -s.weight)
         clusters: list[list[Seen]] = []
         for s in sightings:
@@ -185,6 +191,21 @@ class Locator:
             else:
                 clusters.append([s])
         parts = [self._one(c) for c in clusters]
+        self.dropped = []
+        if orthos:
+            x0, x1, y0, y1 = self.ortho.window
+            kept = []
+            for p in parts:
+                could = sum(1 for o in orthos if sees(o, p.x, p.y))
+                if not (x0 - 0.005 <= p.x <= x1 + 0.005 and y0 - 0.005 <= p.y <= y1 + 0.005):
+                    p.note = (p.note + "; " if p.note else "") + "off the table"
+                    self.dropped.append(p)
+                elif could >= 4 and p.views < min_share * could:
+                    p.note = (p.note + "; " if p.note else "") + f"found in {p.views} of {could} photos"
+                    self.dropped.append(p)
+                else:
+                    kept.append(p)
+            parts = kept
         # a colour's kit from this bench's rings and carriers of that colour (sized: 10 mm apart from kit to kit)
         sized: dict[str, list[int]] = {}
         for p in parts:
@@ -255,6 +276,14 @@ class Locator:
         for p, q in zip(parts, as_parts):
             p.role = q.role
         return out
+
+
+def sees(view: View, x: float, y: float) -> bool:
+    """Whether the photo saw this point of the table (in its orthophoto, not grey)."""
+    u, v = view.to_pixel(x, y)
+    u, v = round(float(u)), round(float(v))
+    h, w = view.valid.shape
+    return 0 <= u < w and 0 <= v < h and bool(view.valid[v, u])
 
 
 def weighted_median(values, weights):
