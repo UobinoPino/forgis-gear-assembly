@@ -78,26 +78,108 @@
   "data\\captures\\bench_2_low\\cam2_20261212_223343_046.jpg",
   "data\\captures\\bench_2_low\\cam2_20261212_223351_047.jpg",
   "data\\captures\\bench_2_low\\cam2_20261212_223402_048.jpg",
-  "data\\captures\\bench_2_low\\cam2_20261212_223415_049.jpg"
+  "data\\captures\\bench_2_low\\cam2_20261212_223415_049.jpg",
+  "data\\captures\\bench_3a\\cam2_20261212_232401_000.jpg",
+  "data\\captures\\bench_3a\\cam2_20261212_232405_001.jpg",
+  "data\\captures\\bench_3a\\cam2_20261212_232413_002.jpg",
+  "data\\captures\\bench_3a\\cam2_20261212_232424_003.jpg",
+  "data\\captures\\bench_3a\\cam2_20261212_232436_004.jpg",
+  "data\\captures\\bench_3a\\cam2_20261212_232444_005.jpg",
+  "data\\captures\\bench_3a\\cam2_20261212_232448_006.jpg",
+  "data\\captures\\bench_3a\\cam2_20261212_232455_007.jpg",
+  "data\\captures\\bench_3a\\cam2_20261212_232505_008.jpg",
+  "data\\captures\\bench_3a\\cam2_20261212_232518_009.jpg",
+  "data\\captures\\bench_3a\\cam2_20261212_232526_010.jpg",
+  "data\\captures\\bench_3a\\cam2_20261212_232531_011.jpg",
+  "data\\captures\\bench_3a\\cam2_20261212_232538_012.jpg",
+  "data\\captures\\bench_3a\\cam2_20261212_232548_013.jpg",
+  "data\\captures\\bench_3a\\cam2_20261212_232600_014.jpg",
+  "data\\captures\\bench_3a\\cam2_20261212_232607_015.jpg",
+  "data\\captures\\bench_3a\\cam2_20261212_232612_016.jpg",
+  "data\\captures\\bench_3a\\cam2_20261212_232619_017.jpg",
+  "data\\captures\\bench_3a\\cam2_20261212_232630_018.jpg",
+  "data\\captures\\bench_3a\\cam2_20261212_232643_019.jpg",
+  "data\\captures\\bench_3a\\cam2_20261212_232650_020.jpg",
+  "data\\captures\\bench_3a\\cam2_20261212_232655_021.jpg",
+  "data\\captures\\bench_3a\\cam2_20261212_232702_022.jpg",
+  "data\\captures\\bench_3a\\cam2_20261212_232712_023.jpg",
+  "data\\captures\\bench_3a\\cam2_20261212_232725_024.jpg",
+  "data\\captures\\bench_3b\\cam2_20261212_232840_000.jpg",
+  "data\\captures\\bench_3b\\cam2_20261212_232845_001.jpg",
+  "data\\captures\\bench_3b\\cam2_20261212_232853_002.jpg",
+  "data\\captures\\bench_3b\\cam2_20261212_232904_003.jpg",
+  "data\\captures\\bench_3b\\cam2_20261212_232916_004.jpg",
+  "data\\captures\\bench_3b\\cam2_20261212_232924_005.jpg",
+  "data\\captures\\bench_3b\\cam2_20261212_232929_006.jpg",
+  "data\\captures\\bench_3b\\cam2_20261212_233051_000.jpg",
+  "data\\captures\\bench_3b\\cam2_20261212_233055_001.jpg",
+  "data\\captures\\bench_3b\\cam2_20261212_233102_002.jpg",
+  "data\\captures\\bench_3b\\cam2_20261212_233113_003.jpg",
+  "data\\captures\\bench_3b\\cam2_20261212_233125_004.jpg",
+  "data\\captures\\bench_3b\\cam2_20261212_233132_005.jpg",
+  "data\\captures\\bench_3b\\cam2_20261212_233137_006.jpg",
+  "data\\captures\\bench_3b\\cam2_20261212_233145_007.jpg",
+  "data\\captures\\bench_3b\\cam2_20261212_233155_008.jpg",
+  "data\\captures\\bench_3b\\cam2_20261212_233208_009.jpg",
+  "data\\captures\\bench_3b\\cam2_20261212_233217_010.jpg",
+  "data\\captures\\bench_3b\\cam2_20261212_233222_011.jpg",
+  "data\\captures\\bench_3b\\cam2_20261212_233229_012.jpg",
+  "data\\captures\\bench_3b\\cam2_20261212_233239_013.jpg",
+  "data\\captures\\bench_3b\\cam2_20261212_233251_014.jpg",
+  "data\\captures\\bench_3b\\cam2_20261212_233259_015.jpg",
+  "data\\captures\\bench_3b\\cam2_20261212_233304_016.jpg",
+  "data\\captures\\bench_3b\\cam2_20261212_233311_017.jpg",
+  "data\\captures\\bench_3b\\cam2_20261212_233322_018.jpg",
+  "data\\captures\\bench_3b\\cam2_20261212_233334_019.jpg",
+  "data\\captures\\bench_3b\\cam2_20261212_233341_020.jpg",
+  "data\\captures\\bench_3b\\cam2_20261212_233346_021.jpg",
+  "data\\captures\\bench_3b\\cam2_20261212_233354_022.jpg",
+  "data\\captures\\bench_3b\\cam2_20261212_233404_023.jpg",
+  "data\\captures\\bench_3b\\cam2_20261212_233417_024.jpg",
+  "data\\captures\\bench_3c\\cam2_20261212_233558_000.jpg",
+  "data\\captures\\bench_3c\\cam2_20261212_233603_001.jpg",
+  "data\\captures\\bench_3c\\cam2_20261212_233610_002.jpg",
+  "data\\captures\\bench_3c\\cam2_20261212_233621_003.jpg",
+  "data\\captures\\bench_3c\\cam2_20261212_233633_004.jpg",
+  "data\\captures\\bench_3c\\cam2_20261212_233641_005.jpg",
+  "data\\captures\\bench_3c\\cam2_20261212_233645_006.jpg",
+  "data\\captures\\bench_3c\\cam2_20261212_233653_007.jpg",
+  "data\\captures\\bench_3c\\cam2_20261212_233703_008.jpg",
+  "data\\captures\\bench_3c\\cam2_20261212_233717_009.jpg",
+  "data\\captures\\bench_3c\\cam2_20261212_233725_010.jpg",
+  "data\\captures\\bench_3c\\cam2_20261212_233730_011.jpg",
+  "data\\captures\\bench_3c\\cam2_20261212_233738_012.jpg",
+  "data\\captures\\bench_3c\\cam2_20261212_233748_013.jpg",
+  "data\\captures\\bench_3c\\cam2_20261212_233800_014.jpg",
+  "data\\captures\\bench_3c\\cam2_20261212_233808_015.jpg",
+  "data\\captures\\bench_3c\\cam2_20261212_233813_016.jpg",
+  "data\\captures\\bench_3c\\cam2_20261212_233821_017.jpg",
+  "data\\captures\\bench_3c\\cam2_20261212_233831_018.jpg",
+  "data\\captures\\bench_3c\\cam2_20261212_233844_019.jpg",
+  "data\\captures\\bench_3c\\cam2_20261212_233852_020.jpg",
+  "data\\captures\\bench_3c\\cam2_20261212_233857_021.jpg",
+  "data\\captures\\bench_3c\\cam2_20261212_233905_022.jpg",
+  "data\\captures\\bench_3c\\cam2_20261212_233916_023.jpg",
+  "data\\captures\\bench_3c\\cam2_20261212_233928_024.jpg"
  ],
  "tcp_T_camera": [
   [
-   0.9999822159462702,
-   -0.005946504860543795,
-   -0.00045483088105370144,
-   0.0003007057681602909
+   0.9999825275808685,
+   -0.005605087814572961,
+   -0.0018781702714841518,
+   0.000522664441228878
   ],
   [
-   0.005910350511992283,
-   0.977927077182969,
-   0.20886287240484053,
-   -0.0546719667265321
+   0.005874150462412823,
+   0.9778015270177046,
+   0.2094508728035996,
+   -0.0543613518751692
   ],
   [
-   -0.0007972126518211232,
-   -0.20886184618622622,
-   0.9779448316033317,
-   -0.1640689687127416
+   0.0006624872245533304,
+   -0.20945824584493122,
+   0.977817367588775,
+   -0.16400460610742704
   ],
   [
    0.0,
@@ -107,30 +189,30 @@
   ]
  ],
  "turn_deg": [
-  -0.13696953809232304,
-  0.4408061405630986,
-  0.041240442158753644
+  -0.1719577528367774,
+  0.35941935741942166,
+  0.021950841032129857
  ],
  "shift_mm": [
-  0.5341716889582203,
-  -0.4104036538790412,
-  -6.441552299005916
+  0.7586760784031663,
+  -0.12094399843033085,
+  -6.316249983034075
  ],
  "spread_mm": [
-  1.921752979748225,
-  1.197313012849996
+  1.860071803079347,
+  1.0503754478901404
  ],
- "time": "2026-12-12 22:37",
+ "time": "2026-12-12 23:45",
  "K": [
   [
-   849.97005104981,
+   850.0110023835431,
    0.0,
-   1032.9331222982064
+   1032.088599065264
   ],
   [
    0.0,
-   850.2834962077128,
-   757.9643734271846
+   850.3244626431514,
+   758.5038769844125
   ],
   [
    0.0,
@@ -139,9 +221,9 @@
   ]
  ],
  "D": [
-  -0.017311046437844334,
-  0.02788844276542061,
-  -0.029343113246850724,
-  0.009167027107811785
+  -0.016132999881331975,
+  0.02473725374488889,
+  -0.026590899042649056,
+  0.008241858115305981
  ]
 }

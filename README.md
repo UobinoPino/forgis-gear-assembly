@@ -250,7 +250,9 @@ python scripts/locate_world.py data/captures/bench_1      # photos -> data/world
   kits'. What it cannot see is a shift of everything alike: the fingertip check on the robot says that.
   Checked across sessions (each folder's parts merged on their own: they moved in between): fitted on bench_1, the
   evening's bench_2_low spread goes from 2.25 to 1.58 mm rms; fitted on bench_2_low, bench_1's from 1.46 to 1.03.
-  `refined.json` is now the fit on both (focal +1.7 %, the camera 6.4 mm further back along its axis, 0.46 deg).
+  `refined.json` is now the fit on all five sessions (bench_1, bench_2_low, bench_3a/b/c): fitted on any one of
+  them, the others' spread drops 30-45 % (e.g. 1.84 -> 0.99 mm rms); all together 1.86 -> 1.05 mm (focal +1.7 %,
+  the camera 6.3 mm further back along its axis, 0.4 deg).
 - cam2's exposure (read on /cameras/settings and /cameras/cam2/stats through the Foxglove bridge): auto exposure
   at its 48 ms cap (cell.yaml's ExposureAutoUpperLimit), auto gain climbing (12.4 dB at the node's start): the
   black gripper is 39 % of the frame, so the white table is saturated in 98-99 % of its pixels, from 31 cm as from
@@ -265,7 +267,9 @@ python scripts/locate_world.py data/captures/bench_1      # photos -> data/world
 - Fine-tuning on real photos: `datasets/real_ortho_v2` (the evening's 50-photo survey, consensus labels) and
   `datasets/gears_ortho_v2/data_finetune.yaml` (the synthetic images plus the real ones listed ten times, validated
   on bench_1's `real_ortho_v1`): `python scripts/train_yolo.py --data datasets/gears_ortho_v2/data_finetune.yaml
-  --model models/gears_ortho_v2.pt --imgsz 1216 --device 0 --epochs 40 --name gears_ortho_v3`.
+  --model models/gears_ortho_v2.pt --imgsz 1216 --device 0 --epochs 40 --name gears_ortho_v3`. With the new
+  exposure: `datasets/real_ortho_v3` (layouts A and B, 57 photos) and `real_ortho_v3_val` (layout C, 25),
+  `data_finetune_v4.yaml`, from `models/gears_ortho_v3.pt`, `--name gears_ortho_v4`.
 - `locate_world.py` drops a part whose axis is off the table, or that fewer than a quarter of the photos that saw
   its place found (a glint, the table's edge).
 - A close look before acting (`forgis_team.closeup`, `scripts/closeup.py`, nothing moves yet): `closeup_pose` puts
