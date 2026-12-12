@@ -111,6 +111,21 @@ def force(cell, samples: int) -> np.ndarray:
     return np.mean(out, axis=0)
 
 
+def move(cell, pose, speed: float, acceleration: float) -> None:
+    """move_l, sent again (twice at most) when the cell doesn't answer in time: a tiny step is sometimes never
+    reported done. The client stops the arm before giving up on an unanswered move."""
+    from cell_api.client import NoAnswer
+
+    for attempt in range(3):
+        try:
+            cell.move_l(pose, speed=speed, acceleration=acceleration)
+            return
+        except NoAnswer as e:
+            print(f"  no answer to a move ({e}): sent again" if attempt < 2 else "  no answer to a move, three times")
+            if attempt == 2:
+                raise
+
+
 def shifted(pose, n: np.ndarray, up: float) -> list:
     return [*(np.array(pose[:3]) + up * n), *pose[3:]]
 
@@ -130,7 +145,7 @@ def touch(cell, hover, n: np.ndarray, drop: float, args):
         down = start
         while down < depth - 1e-9:
             down = min(down + step, depth)
-            cell.move_l(shifted(hover, n, -down), speed=args.touch_speed, acceleration=args.acceleration)
+            move(cell, shifted(hover, n, -down), args.touch_speed, args.acceleration)
             if pressed():
                 return down
         return None
@@ -140,7 +155,7 @@ def touch(cell, hover, n: np.ndarray, drop: float, args):
         coarse = step_down(0.0, args.step, drop)
         if coarse is not None:
             back = max(coarse - 2 * args.step, 0.0)
-            cell.move_l(shifted(hover, n, -back), speed=args.touch_speed, acceleration=args.acceleration)
+            move(cell, shifted(hover, n, -back), args.touch_speed, args.acceleration)
             if pressed():  # still pressing 1 mm higher: a force that drifted, not a contact
                 print("  the force stays after backing off: not kept (try a higher --force)")
             elif step_down(back, args.step / 5, coarse) is not None:
@@ -148,7 +163,7 @@ def touch(cell, hover, n: np.ndarray, drop: float, args):
             else:
                 print("  no contact found again in small steps: not kept")
     finally:
-        cell.move_l(hover, speed=args.speed, acceleration=args.acceleration)
+        move(cell, hover, args.speed, args.acceleration)
     return found
 
 
@@ -175,6 +190,7 @@ def run(args, n: np.ndarray, d: float) -> list:
     from forgis_team import CellConfig
 
     cell = CellConfig.load().connect()
+    cell.move_timeout_s = args.move_timeout  # these moves are short: an unanswered one is noticed soon
     folder = DATA / "calib" / "tool"
     folder.mkdir(parents=True, exist_ok=True)
     box = {}
@@ -235,6 +251,9 @@ def run(args, n: np.ndarray, d: float) -> list:
                 "and add --block <height in m>"
             )
             return []
+        if args.add and (folder / "touches.json").exists():  # an earlier run's touches, same board and block
+            touches.extend(json.loads((folder / "touches.json").read_text()))
+            print(f"  {len(touches)} touches kept from before")
         touches.append(first)
         t = np.array([0.0, 0.0, (d - n @ np.array(first[:3])) / (n @ quat_to_matrix(first[3:])[:, 2])])
         print(f"  contact: the tip about {1000 * t[2]:.1f} mm along the tool's axis")
@@ -251,7 +270,7 @@ def run(args, n: np.ndarray, d: float) -> list:
                 continue
             print(f"touch {len(touches) + 1}/{args.touches}")
             try:
-                cell.move_l(hover, speed=args.speed, acceleration=args.acceleration)
+                move(cell, hover, args.speed, args.acceleration)
                 found = touch(cell, hover, n, args.clearance + args.margin, args)
             except CellError as e:
                 if not learn(e):
@@ -262,7 +281,7 @@ def run(args, n: np.ndarray, d: float) -> list:
             else:
                 if found is None:
                     print("  no contact where expected: not kept")
-            cell.move_l(home, speed=args.speed, acceleration=args.acceleration)
+            move(cell, home, args.speed, args.acceleration)
             if found is not None:
                 touches.append(found)
                 (folder / "touches.json").write_text(json.dumps(touches))
@@ -302,7 +321,9 @@ def main(argv=None) -> int:
     p.add_argument("--speed", type=float, default=0.03, help="between touches, m/s")
     p.add_argument("--touch-speed", type=float, default=0.005, help="the steps down, m/s")
     p.add_argument("--acceleration", type=float, default=0.2)
+    p.add_argument("--add", action="store_true", help="keep the touches of an earlier run (board and block unchanged)")
     p.add_argument("--settle", type=float, default=0.5)
+    p.add_argument("--move-timeout", type=float, default=20.0, help="a move unanswered for this long is sent again, s")
     p.add_argument("--keep-gripper", action="store_true", help="don't close the gripper first")
     p.add_argument("--seed", type=int, default=1)
     args = p.parse_args(argv)
