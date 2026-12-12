@@ -6,8 +6,8 @@
 
 --weights defaults to runs/gears_v1/weights/best.pt. The error is the distance between a part's true centre and its
 box's, for parts wholly in view and at least 60 % visible; it is what the arm would miss by, from the image alone.
-Overlays go next to the weights (runs/<name>/located/): the true parts as green circles, the boxes, and each
-carrier's centre, pegs (0-3) and state.
+Overlays go next to the weights (runs/<name>/located/, or --out): the true parts as green circles, the boxes, and
+each carrier's centre, pegs (0-3) and state.
 """
 
 from __future__ import annotations
@@ -189,15 +189,16 @@ def main() -> None:
     ap.add_argument("--overlays", type=int, default=12)
     ap.add_argument("--images", type=Path, nargs="+", help="photos, or folders of them")
     ap.add_argument("--px-per-mm", type=float, help="the photos' scale on the table, if known")
+    ap.add_argument("--out", type=Path, help="the overlays' folder (default: runs/<name>/eval_<split> or located)")
     args = ap.parse_args()
     if not (args.eval or args.images):
         ap.error("give --eval or --images")
     detector = PartsDetector(args.weights, args.imgsz, args.conf)
     run = args.weights.parent.parent
     if args.eval:
-        evaluate(detector, args.eval, args.split, run / f"eval_{args.split}", args.overlays, args.limit)
+        evaluate(detector, args.eval, args.split, args.out or run / f"eval_{args.split}", args.overlays, args.limit)
     if args.images:
-        photos(detector, args.images, args.px_per_mm, run / "located")
+        photos(detector, args.images, args.px_per_mm, args.out or run / "located")
 
 
 if __name__ == "__main__":

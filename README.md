@@ -196,6 +196,9 @@ python scripts/locate_parts.py --images frames/ --imgsz 1024   # photos: overlay
 - Real photos, to train on them too: `python scripts/capture_images.py` (moves nothing: Enter for each photo, saved
   with the robot's pose in `data/captures/`), then `python scripts/prelabel.py data/captures/<session> --name real_v1`
   writes `datasets/real_v1/` with the detector's boxes: correct them in CVAT, Label Studio or Roboflow, then train.
+- Or the arm takes them by itself: `python scripts/survey_images.py --dry-run` prints ~27 poses above where it starts
+  (3 heights, shifted, turned, tilted; 5 cm/s, the TCP never below 12 cm), then without `--dry-run` it visits them
+  with a cam2 photo at each and comes back. Someone at the emergency stop.
 - Photos larger than the training images (cam2 gives 2048 x 1536) need a larger `--imgsz` (1024 or more), so that the
   parts keep about the size in pixels they had in training.
 - On the robot, `to_mm` comes from the calibration: `Calibration.pixel_to_base(u, v, tcp_pose, z)` at the parts'
@@ -208,7 +211,7 @@ src/forgis_team/config.py   reads .env, paths relative to the repository, opens 
 src/forgis_team/kit.py      the gear kits' measures (from the CAD)
 src/forgis_team/parts.py    the parts detector's boxes -> parts in mm, kit size, carriers and what sits on them
 scripts/                    hello_cell, check_cell, fetch_examples; synth_topdown, train_yolo, locate_parts,
-                            capture_images, prelabel
+                            capture_images, survey_images, prelabel
 datasets/                   datasets kept in git (images, labels)
 runs/                       training runs and weights (ignored by git)
 tests/                      offline checks of the setup
