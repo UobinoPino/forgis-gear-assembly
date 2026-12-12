@@ -37,7 +37,7 @@ PROMPTS = {
     "ring_gear": "large circular ring with inward-facing gear teeth",
     "assembly_component": "circular plate",
     # "pin", "cylindrical pin", "peg", "stud", "knob" found nothing; "button" finds the pins, and keyboard keys too
-    "mounting_pins": "cylindrical mounting pins on a circular plate",  # the pins on the assembly component
+    "mounting_pins": "dot",  # the pins on the assembly component
     # "inner circle" finds the ring gear's opening, and the holes of the plate and the planet gears too
     "ring_gear_opening": "inner circle",
 }
@@ -45,12 +45,18 @@ PROMPTS = {
 
 # A part ON another: kept only where its centre lies inside that other's box (its most confident match)
 INSIDE = {"mounting_pins": "assembly_component", "ring_gear_opening": "ring_gear"}
-SAME = 0.5  # boxes of two categories overlapping more than this (intersection over union) are one object
+SAME = 0.4  # boxes of two categories overlapping more than this (intersection over union) are one object
 
 THRESHOLD = 0.5  # objects scoring lower are left out
+# The plate's centre hole looks like a pin from above: a pin closer than this to the plate's centre, as a fraction of
+# the plate's width, is the hole (on 003.jpg: the hole at 0.04, the pins at 0.29 to 0.34)
+HOLE = 0.15
 FRAMES = Path(__file__).resolve().parents[2] / "frames"
+# cam2's lens model, from scripts/calibrate_camera.py (cv2.fisheye.calibrate): its "fisheye" K and dist
+INTRINSICS = Path(__file__).resolve().parents[2] / "calibration" / "cam2" / "intrinsics.json"
+BALANCE = 0.5  # undistort(): 0.5 keeps every part on the table in view (0 cuts the edges off, 1 makes parts smaller)
 # FRAME_PATH = FRAMES / "cam2_20261212_114531.png"  # the frame to analyze
-FRAME_PATH = FRAMES / "000.jpg"  # the frame to analyze
+FRAME_PATH = FRAMES / "003.jpg"  # the frame to analyze
 
 
 class Localization:
@@ -79,6 +85,8 @@ class Localization:
         for part, parent in INSIDE.items():  # the pins on the plate, the opening in the ring gear
             if part in found:
                 found[part] = inside(found[part], found.get(parent, [])[:1])
+        if found.get("mounting_pins") and found.get("assembly_component"):  # not the plate's centre hole
+            found["mounting_pins"] = not_the_hole(found["mounting_pins"], found["assembly_component"][0])
         found = one_label(found)  # an object found by several prompts: only its best-scoring label
         if found.get("ring_gear") and found.get("ring_gear_opening"):  # a point on the ring itself
             add_mid_point(found["ring_gear"][0], found["ring_gear_opening"][0])
@@ -91,6 +99,15 @@ def repeat(vision, n: int):
     """The image's analysis once per prompt (a view, not a copy), so all the prompts go through together."""
     rep = lambda x: x.expand(n, *x.shape[1:]) if torch.is_tensor(x) else x
     return type(vision)(**{k: tuple(map(rep, v)) if isinstance(v, tuple) else rep(v) for k, v in vision.items()})
+
+
+def not_the_hole(pins: list[dict], plate: dict) -> list[dict]:
+    """The pins without the plate's centre hole: whatever lies closer than HOLE x the plate's width to its centre."""
+    cx, cy, width = plate["center"]["x"], plate["center"]["y"], plate["size"]["width"]
+    kept = [p for p in pins if np.hypot(p["center"]["x"] - cx, p["center"]["y"] - cy) > HOLE * width]
+    for i, p in enumerate(kept, 1):
+        p["id"] = i
+    return kept
 
 
 def one_label(found: dict[str, list[dict]]) -> dict[str, list[dict]]:
@@ -187,12 +204,27 @@ def draw(frame, found: dict[str, list[dict]]):
     return out
 
 
+def undistort(frame):
+    """The frame without the fisheye lens's distortion: straight lines straight, round parts round. BALANCE says how
+    much of the view to keep (0: the middle at full scale, the edges cut off; 1: all of it, smaller).
+    The JSON's pixels are then of this image: for the robot, take them back to the camera's own pixels first
+    (cv2.fisheye.distortPoints on K_new^-1 [u, v, 1]) before Calibration.pixel_to_base."""
+    calibration = json.loads(INTRINSICS.read_text(encoding="utf-8"))
+    K, D = np.array(calibration["fisheye"]["K"]), np.array(calibration["fisheye"]["dist"])
+    scale = frame.shape[1] / calibration["image_size"][0]
+    K[:2] = (K[:2] + [[0, 0, 0.5]] * 2) * scale - [[0, 0, 0.5]] * 2  # the same lens at this image's size
+    size = (frame.shape[1], frame.shape[0])
+    K_new = cv2.fisheye.estimateNewCameraMatrixForUndistortRectify(K, D, size, np.eye(3), balance=BALANCE)
+    return cv2.fisheye.undistortImage(frame, K, D, Knew=K_new)
+
+
 if __name__ == "__main__":
     if not FRAME_PATH.exists():
         raise SystemExit(f"no image at {FRAME_PATH}")
     # not cv2.imread: it can't read paths with "ö" or "ä"
     frame = cv2.imdecode(np.frombuffer(FRAME_PATH.read_bytes(), np.uint8), cv2.IMREAD_COLOR)
     print(f"opened {FRAME_PATH.name}")
+    frame = undistort(frame)  # SAM 3 and the JSON's pixels on the image without the lens's distortion
     localization = Localization()
     print("running SAM 3 (about 40 s on the CPU)...")
     found = localization.segment(frame)
