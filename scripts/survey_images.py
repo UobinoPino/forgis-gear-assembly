@@ -66,6 +66,34 @@ def check(item: dict, start: list[float], args) -> str | None:
     return None
 
 
+class Patient:
+    """The cell's client, retrying a call the Wi-Fi did not deliver (cell_api's Unreachable: nothing was sent, so a
+    retry is safe; a move sent twice goes to the same pose) for up to `wait` seconds."""
+
+    def __init__(self, cell, wait: float = 60.0):
+        self.cell, self.wait = cell, wait
+
+    def __getattr__(self, name):
+        from cell_api.client import Unreachable
+
+        fn = getattr(self.cell, name)
+        if not callable(fn):
+            return fn
+
+        def call(*a, **k):
+            end = time.time() + self.wait
+            while True:
+                try:
+                    return fn(*a, **k)
+                except Unreachable as e:
+                    if time.time() > end:
+                        raise
+                    print(f"  (the cell unreachable: {str(e).splitlines()[0][:60]}...; trying again)", flush=True)
+                    time.sleep(3.0)
+
+        return call
+
+
 def coverage(poses) -> None:
     """How many of the photos see each 2 cm square of the bench (forgis_team.ortho: in view, not behind the gripper)."""
     from forgis_team.ortho import Ortho
@@ -110,7 +138,7 @@ def main() -> None:
     args = ap.parse_args()
 
     cfg = CellConfig.load()
-    cell = cfg.connect()
+    cell = Patient(cfg.connect())
     state = cell.state()
     if state.get("mode") != "ready" or state.get("moving"):
         if not args.dry_run:
