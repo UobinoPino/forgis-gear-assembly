@@ -1,0 +1,137 @@
+{
+  "image": "cam2_20261212_114531.png",
+  "image_size": {
+    "width": 2048,
+    "height": 1536
+  },
+  "prompt": "segment the gears, A red circular assembly component with a central hole and four cylindrical mounting pins ",
+  "units": "pixels",
+  "objects": [
+    {
+      "id": 1,
+      "score": 0.808,
+      "bbox": {
+        "x1": 24,
+        "y1": 691,
+        "x2": 64,
+        "y2": 764
+      },
+      "center": {
+        "x": 44.0,
+        "y": 727.5
+      },
+      "size": {
+        "width": 40,
+        "height": 73
+      }
+    },
+    {
+      "id": 2,
+      "score": 0.771,
+      "bbox": {
+        "x1": 2,
+        "y1": 547,
+        "x2": 35,
+        "y2": 615
+      },
+      "center": {
+        "x": 18.5,
+        "y": 581.0
+      },
+      "size": {
+        "width": 33,
+        "height": 68
+      }
+    },
+    {
+      "id": 3,
+      "score": 0.808,
+      "bbox": {
+        "x1": 76,
+        "y1": 752,
+        "x2": 124,
+        "y2": 830
+      },
+      "center": {
+        "x": 100.0,
+        "y": 791.0
+      },
+      "size": {
+        "width": 48,
+        "height": 78
+      }
+    },
+    {
+      "id": 4,
+      "score": 0.842,
+      "bbox": {
+        "x1": 40,
+        "y1": 435,
+        "x2": 156,
+        "y2": 687
+      },
+      "center": {
+        "x": 98.0,
+        "y": 561.0
+      },
+      "size": {
+        "width": 116,
+        "height": 252
+      }
+    },
+    {
+      "id": 5,
+      "score": 0.695,
+      "bbox": {
+        "x1": 1007,
+        "y1": 369,
+        "x2": 1381,
+        "y2": 756
+      },
+      "center": {
+        "x": 1194.0,
+        "y": 562.5
+      },
+      "size": {
+        "width": 374,
+        "height": 387
+      }
+    },
+    {
+      "id": 6,
+      "score": 0.911,
+      "bbox": {
+        "x1": 703,
+        "y1": 605,
+        "x2": 828,
+        "y2": 733
+      },
+      "center": {
+        "x": 765.5,
+        "y": 669.0
+      },
+      "size": {
+        "width": 125,
+        "height": 128
+      }
+    },
+    {
+      "id": 7,
+      "score": 0.902,
+      "bbox": {
+        "x1": 751,
+        "y1": 328,
+        "x2": 882,
+        "y2": 455
+      },
+      "center": {
+        "x": 816.5,
+        "y": 391.5
+      },
+      "size": {
+        "width": 131,
+        "height": 127
+      }
+    }
+  ]
+}

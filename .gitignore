@@ -31,3 +31,8 @@ examples/cell_api/
 # OS
 .DS_Store
 Thumbs.db
+
+
+
+# The cell address and team token: never in git
+src/forgis_team/config.json
