@@ -229,7 +229,8 @@ python scripts/locate_world.py data/captures/bench_1      # photos -> data/world
   ring 140.5, loose black gears 43.0-43.3; a part's position agrees across photos within 1-3 mm.
 - On a Brev instance `pip install -e ".[vision]"` can fail (an old pip, no editable install): `pip install ultralytics
   scipy`, then run with `PYTHONPATH=src` and the Python that pip installed for (`/usr/bin/python3` if `python` is a
-  venv's). The weights stay in `runs/` (not in git): copy `runs/gears_ortho_v2/weights/best.pt` back by hand.
+  venv's). The weights land in `runs/` (not in git): copy `best.pt` back by hand; the team's current one is
+  `models/gears_ortho_v2.pt`, which `locate_world.py` uses by default.
 - `locate_world.py` drops a part whose axis is off the table, or that fewer than a quarter of the photos that saw
   its place found (a glint, the table's edge).
 
@@ -257,6 +258,7 @@ scripts/                    hello_cell, check_cell, fetch_examples; synth_topdow
                             locate_parts, locate_world, capture_images, survey_images, prelabel, gripper_mask,
                             measure_table
 datasets/                   datasets kept in git (images, labels)
+models/                     the trained weights the team uses (gears_ortho_v2.pt), in git
 runs/                       training runs and weights (ignored by git)
 tests/                      offline checks of the setup
 examples/cell_api/          official examples, downloaded (ignored by git)

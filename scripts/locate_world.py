@@ -115,17 +115,21 @@ def write_labels(dest: Path, files, orthos, parts, carriers, check: Path) -> int
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("photos", nargs="+", help="photos or folders of them, each with its .json (tool pose)")
-    ap.add_argument("--weights", type=Path, default=None, help="default: gears_ortho_v2's, else gears_v1's")
+    ap.add_argument(
+        "--weights", type=Path, default=None, help="default: runs/gears_ortho_v2, else models/gears_ortho_v2.pt"
+    )
     ap.add_argument("--imgsz", type=int, default=1216)
     ap.add_argument("--conf", type=float, default=0.35)
     ap.add_argument("--out", type=Path, default=None, help="default data/world/<the first folder's name>")
     ap.add_argument("--measure", action="store_true", help="print the rings' and carriers' diameters by colour")
     ap.add_argument("--labels", type=Path, default=None, help="write the orthophotos + consensus labels there")
     args = ap.parse_args()
-    weights = args.weights or next(
-        (w for w in (ROOT / "runs" / n / "weights" / "best.pt" for n in ("gears_ortho_v2", "gears_v1")) if w.exists()),
-        None,
+    candidates = (  # a training of your own first, then the team's model in git, then the first one
+        ROOT / "runs" / "gears_ortho_v2" / "weights" / "best.pt",
+        ROOT / "models" / "gears_ortho_v2.pt",
+        ROOT / "runs" / "gears_v1" / "weights" / "best.pt",
     )
+    weights = args.weights or next((w for w in candidates if w.exists()), None)
     if weights is None:
         raise SystemExit("no weights: train first (scripts/train_yolo.py) or give --weights")
     files = photos_in(args.photos)
