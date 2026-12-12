@@ -400,7 +400,10 @@ def kit_of(cls: str, colour: str, d_mm: float) -> tuple[Kit | None, str]:
 
 def colour_of(view: View, box) -> tuple[str, float]:
     """The part's colour: the most common among its box's pixels (in the inscribed ellipse) that are neither the
-    white table nor unseen; and its share of them."""
+    table nor unseen; and its share of them. By chroma (the strongest channel less the weakest), not by brightness:
+    a black part is colourless however lit, a green one in shadow (its wall, the lens's dark edge, a lower
+    exposure) is dark but still green. Coloured pixels go by hue; dark colourless ones (and the slight blue cast of
+    black PLA) are black; light colourless ones are the table or its shadows and do not vote."""
     import cv2
 
     hh, ww = view.image.shape[:2]
@@ -410,16 +413,19 @@ def colour_of(view: View, box) -> tuple[str, float]:
         return "unknown", 0.0
     crop = view.image[v0:v1, u0:u1]
     hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV).astype(np.int16)
-    h, s, v = hsv[..., 0], hsv[..., 1], hsv[..., 2]
+    h, v = hsv[..., 0], hsv[..., 2]
+    c = crop.max(axis=2).astype(np.int16) - crop.min(axis=2).astype(np.int16)  # chroma
     yy, xx = np.mgrid[0 : v1 - v0, 0 : u1 - u0]
     a, b = (u1 - u0) / 2, (v1 - v0) / 2
     ellipse = ((xx + 0.5 - a) / a) ** 2 + ((yy + 0.5 - b) / b) ** 2 <= 1
-    use = ellipse & view.valid[v0:v1, u0:u1] & ~((s < 45) & (v > 160))
+    coloured = c >= np.maximum(18, v // 4)
+    bluish = (h > 95) & (h < 140) & (c < 45)  # black PLA's cast
+    use = ellipse & view.valid[v0:v1, u0:u1] & (coloured | (v < 120))
     classes = {
-        "black": (v < 90) & ~((s > 150) & (v > 45)),
-        "red": (s >= 110) & ((h >= 160) | (h <= 8)) & (v >= 45),
-        "green": (s >= 50) & (h >= 35) & (h <= 95) & (v >= 60),
-        "yellow": (s >= 60) & (h >= 12) & (h < 35) & (v >= 80),
+        "black": ((~coloured) | bluish) & (v < 120),
+        "red": coloured & ~bluish & ((h >= 160) | (h <= 10)),
+        "green": coloured & ~bluish & (h >= 35) & (h <= 95),
+        "yellow": coloured & ~bluish & (h >= 11) & (h < 35),
     }
     counts = {k: int((m & use).sum()) for k, m in classes.items()}
     total = sum(counts.values())
