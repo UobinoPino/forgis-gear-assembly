@@ -1,0 +1,33 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+
+# IDE
+.idea/
+.vscode/
+
+# Secrets: never in git
+.env
+secrets/
+*team_key*.json
+gcs_key.json
+
+# Heavy or generated data
+data/
+runs/
+outputs/
+*.mcap
+
+# Official cell-api examples, downloaded by scripts/fetch_examples.py
+examples/cell_api/
+
+# OS
+.DS_Store
+Thumbs.db

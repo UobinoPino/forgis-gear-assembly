@@ -1,0 +1,31 @@
+[project]
+name = "forgis-gear-assembly"
+version = "0.1.0"
+description = "Forgis x NVIDIA Physical AI Hackathon, challenge 1: planetary gear assembly on a UR12e with a Robotiq 2F-140"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    # the client the cells run (0.4.0); when the organisers announce a new version, change the number here
+    "cell-api[images] @ https://github.com/corentinplumet/cell-api/archive/refs/tags/v0.4.0.zip",
+    "numpy",
+    "opencv-python",
+]
+
+[project.optional-dependencies]
+# read the recorded episodes (MCAP) without ROS
+episodes = ["mcap", "mcap-ros2-support"]
+dev = ["pytest>=8", "ruff"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 120
+extend-exclude = ["examples"]
