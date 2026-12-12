@@ -35,3 +35,5 @@ examples/cell_api/
 .DS_Store
 Thumbs.db
 cam2.jpg
+test_camera_tearing.py
+first_steps.py
