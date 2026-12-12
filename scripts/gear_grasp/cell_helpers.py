@@ -319,14 +319,18 @@ def tilt_from_vertical_deg(quat_xyzw: Sequence[float]) -> float:
 def parse_pose_input(
     values: Sequence[float],
     default_quat_xyzw: Sequence[float],
+    default_z: float = 0.0,
 ) -> tuple[list[float], float | None]:
-    """Converts 3D (x,y,z), 4D (x,y,z,yaw_deg), or 7D (x,y,z,qx,qy,qz,qw) input to a 7D pose.
+    """Converts 2D (x,y), 3D (x,y,z), 4D (x,y,z,yaw_deg), or 7D (x,y,z,qx,qy,qz,qw) input to a 7D pose.
 
     Returns:
         (pose7, yaw_deg) where pose7 is [x, y, z, qx, qy, qz, qw] and yaw_deg is
-        float for 3D/4D inputs or None for explicit 7D inputs.
+        float for 2D/3D/4D inputs or None for explicit 7D inputs.
     """
     vals = [float(v) for v in values]
+    if len(vals) == 2:
+        q = quat_normalize_xyzw(default_quat_xyzw)
+        return [vals[0], vals[1], float(default_z)] + q.tolist(), 0.0
     if len(vals) == 3:
         q = quat_normalize_xyzw(default_quat_xyzw)
         return vals + q.tolist(), 0.0
@@ -337,7 +341,7 @@ def parse_pose_input(
         q = quat_normalize_xyzw(vals[3:])
         return vals[:3] + q.tolist(), None
     raise ValueError(
-        f"Expected 3 (x y z), 4 (x y z yaw_deg), or 7 (x y z qx qy qz qw) numbers; got {len(vals)}."
+        f"Expected 2 (x y), 3 (x y z), 4 (x y z yaw_deg), or 7 (x y z qx qy qz qw) numbers; got {len(vals)}."
     )
 
 

@@ -96,14 +96,18 @@ class PolicyConfig:
     speed_approach_m_s: float = 0.03
     speed_touchdown_m_s: float = 0.01
 
-    # Force-sensed deposit & relax parameters
+    # Force-sensed pick & deposit touchdown parameters
+    force_pick_touchdown: bool = False  # Auto-enabled when pick is 2D (x, y)
+    pick_backoff_m: float = 0.002       # +2 mm upward after pick bottom-out before grasping
+    z_search_start_m: float | None = None  # Search start Z for 2D (x, y) inputs
+    z_search_floor_m: float | None = None  # Hard safety floor Z for 2D (x, y) inputs
     use_force_touchdown: bool = True
     continuous_force_stop: bool = False
     pre_touchdown_offset_m: float = 0.015
     touchdown_search_margin_m: float = 0.008
     touchdown_step_m: float = 0.0015
     touchdown_force_n: float = 5.0
-    relax_backoff_m: float = 0.002   # +2 mm upward after bottoming out
+    relax_backoff_m: float = 0.002   # +2 mm upward after deposit bottom-out
     relax_retract_m: float = 0.200   # +20 cm upward above deposited part, then stop
     release_without_contact: bool = False
 
@@ -124,9 +128,14 @@ class PlannedCycle:
     place_pose: list[float]
     above_pick: list[float]
     above_place: list[float]
+    pre_pick_touchdown: list[float]
     pre_touchdown: list[float]
     z_transit: float
+    z_pick_floor: float
     z_touchdown_floor: float
+    use_force_pick: bool
+    pick_z_unknown: bool
+    place_z_unknown: bool
     pick_yaw_deg: float | None
     place_yaw_deg: float | None
     wrist_plan: dict[str, Any] | None
@@ -159,28 +168,48 @@ class InsideGearPolicy:
         pick_coords: Sequence[float],
         place_coords: Sequence[float],
     ) -> PlannedCycle:
-        """Resolves poses, checks safety guards, wrist limits, and force-sensor readiness."""
+        """Resolves poses (2D/3D/4D/7D), checks safety guards, wrist limits, and wrench readiness."""
         state = self.cell.state()
         default_q = self._default_orientation(state)
-        pick_pose, pick_yaw = parse_pose_input(pick_coords, default_q)
-        place_pose, place_yaw = parse_pose_input(place_coords, default_q)
+        surface_z = self.cal.get("surface_z_m")
+
+        pick_z_unknown = len(pick_coords) == 2
+        place_z_unknown = len(place_coords) == 2
+        use_force_pick = bool(pick_z_unknown or self.cfg.force_pick_touchdown)
+
+        # Search envelope when Z is unknown (2D x, y from vision)
+        if self.cfg.z_search_start_m is not None:
+            z_search_start = float(self.cfg.z_search_start_m)
+        elif surface_z is not None:
+            z_search_start = float(surface_z) + 0.045
+        else:
+            z_search_start = 0.080
+
+        if self.cfg.z_search_floor_m is not None:
+            z_search_floor = float(self.cfg.z_search_floor_m)
+        elif surface_z is not None and not self.cfg.allow_below_surface:
+            z_search_floor = float(surface_z) - max(self.cfg.floor_margin_m, 0.005)
+        else:
+            z_search_floor = 0.000
+
+        pick_pose, pick_yaw = parse_pose_input(pick_coords, default_q, default_z=z_search_start)
+        place_pose, place_yaw = parse_pose_input(place_coords, default_q, default_z=z_search_start)
 
         # Apply optional air-test Z safety offset
         if self.cfg.air_test_offset_m > 0.0:
             pick_pose[2] += self.cfg.air_test_offset_m
             place_pose[2] += self.cfg.air_test_offset_m
 
-        # Table floor guard
-        surface_z = self.cal.get("surface_z_m")
+        # Table floor guard (applies to explicit Z inputs)
         if surface_z is not None and not self.cfg.allow_below_surface:
             min_allowed_z = float(surface_z) - self.cfg.floor_margin_m
-            if pick_pose[2] < min_allowed_z:
+            if not pick_z_unknown and pick_pose[2] < min_allowed_z:
                 raise ValueError(
                     f"Pick Z ({pick_pose[2]:.4f} m) is below calibrated surface floor "
                     f"({min_allowed_z:.4f} m = surface_z {surface_z:.4f} - {self.cfg.floor_margin_m:.4f}). "
                     "Pass --allow-below-surface only if intentional."
                 )
-            if place_pose[2] < min_allowed_z:
+            if not place_z_unknown and place_pose[2] < min_allowed_z:
                 raise ValueError(
                     f"Place Z ({place_pose[2]:.4f} m) is below calibrated surface floor "
                     f"({min_allowed_z:.4f} m = surface_z {surface_z:.4f} - {self.cfg.floor_margin_m:.4f})."
@@ -231,13 +260,29 @@ class InsideGearPolicy:
         above_place = list(place_pose)
         above_place[2] = z_transit
 
-        pre_touchdown = list(place_pose)
-        pre_touchdown[2] = min(z_transit, place_pose[2] + self.cfg.pre_touchdown_offset_m)
+        # Pick force-touchdown envelope
+        pre_pick_touchdown = list(pick_pose)
+        if pick_z_unknown:
+            pre_pick_touchdown[2] = min(z_transit, z_search_start + self.cfg.air_test_offset_m)
+            z_pick_floor = z_search_floor
+        else:
+            pre_pick_touchdown[2] = min(z_transit, pick_pose[2] + self.cfg.pre_touchdown_offset_m)
+            z_pick_floor = pick_pose[2] - self.cfg.touchdown_search_margin_m
+            if surface_z is not None and not self.cfg.allow_below_surface:
+                z_pick_floor = max(z_pick_floor, float(surface_z) - self.cfg.floor_margin_m)
+        if z_pick_floor >= pre_pick_touchdown[2]:
+            z_pick_floor = pre_pick_touchdown[2] - max(0.004, self.cfg.touchdown_step_m * 2.0)
 
-        # Hard downward bound for force-guarded touchdown search
-        z_touchdown_floor = place_pose[2] - self.cfg.touchdown_search_margin_m
-        if surface_z is not None and not self.cfg.allow_below_surface:
-            z_touchdown_floor = max(z_touchdown_floor, float(surface_z) - self.cfg.floor_margin_m)
+        # Place force-touchdown envelope
+        pre_touchdown = list(place_pose)
+        if place_z_unknown:
+            pre_touchdown[2] = min(z_transit, z_search_start + self.cfg.air_test_offset_m)
+            z_touchdown_floor = z_search_floor
+        else:
+            pre_touchdown[2] = min(z_transit, place_pose[2] + self.cfg.pre_touchdown_offset_m)
+            z_touchdown_floor = place_pose[2] - self.cfg.touchdown_search_margin_m
+            if surface_z is not None and not self.cfg.allow_below_surface:
+                z_touchdown_floor = max(z_touchdown_floor, float(surface_z) - self.cfg.floor_margin_m)
         if z_touchdown_floor >= pre_touchdown[2]:
             z_touchdown_floor = pre_touchdown[2] - max(0.004, self.cfg.touchdown_step_m * 2.0)
 
@@ -248,9 +293,14 @@ class InsideGearPolicy:
             place_pose=place_pose,
             above_pick=above_pick,
             above_place=above_place,
+            pre_pick_touchdown=pre_pick_touchdown,
             pre_touchdown=pre_touchdown,
             z_transit=z_transit,
+            z_pick_floor=z_pick_floor,
             z_touchdown_floor=z_touchdown_floor,
+            use_force_pick=use_force_pick,
+            pick_z_unknown=pick_z_unknown,
+            place_z_unknown=place_z_unknown,
             pick_yaw_deg=pick_yaw,
             place_yaw_deg=place_yaw,
             wrist_plan=wrist_plan,
@@ -263,7 +313,19 @@ class InsideGearPolicy:
         print("\n=== PLANNED INSIDE-OUT GEAR PICK-AND-PLACE CYCLE ===")
         print(f"  1. Pre-close gripper:  width={self.cfg.insert_width_m*1000:.1f} mm, force={self.cfg.release_force_n:.1f} N")
         print(f"  2. Hover pick:         {format_pose(plan.above_pick)} @ {self.cfg.speed_transit_m_s:.3f} m/s")
-        print(f"  3. Insert into bore:   {format_pose(plan.pick_pose)} @ {self.cfg.speed_approach_m_s:.3f} m/s")
+        if plan.use_force_pick:
+            mode_label = (
+                "continuous move_l + cell.stop()"
+                if self.cfg.continuous_force_stop
+                else f"stepped probe_surface_z ({self.cfg.touchdown_step_m*1000:.1f} mm)"
+            )
+            print(
+                f"  3. Force pick insert:  {mode_label} from Z={plan.pre_pick_touchdown[2]*1000:.1f} mm "
+                f"down to Z>={plan.z_pick_floor*1000:.1f} mm until |dFz|>={self.cfg.touchdown_force_n:.1f} N "
+                f"-> +{self.cfg.pick_backoff_m*1000:.1f} mm backoff"
+            )
+        else:
+            print(f"  3. Insert into bore:   {format_pose(plan.pick_pose)} @ {self.cfg.speed_approach_m_s:.3f} m/s")
         if self.cfg.grasp_mode == "stepped":
             steps_s = "/".join(f"{w*1000:.0f}" for w in self.cfg.step_widths_m)
             print(
@@ -382,16 +444,16 @@ class InsideGearPolicy:
 
     def _guarded_touchdown_stepped(
         self,
-        plan: PlannedCycle,
+        target_pose: Sequence[float],
+        z_start: float,
+        z_floor: float,
         baseline: np.ndarray,
     ) -> dict[str, Any]:
         """Stepped force-guarded descent using workspace-calibration's probe_surface_z."""
-        z_start = float(plan.pre_touchdown[2])
-        z_min = float(plan.z_touchdown_floor)
         last_delta: dict[str, Any] = {"dfz": 0.0, "abs_dfz": 0.0}
 
         def _move_z(z_cmd: float) -> None:
-            p = list(plan.place_pose)
+            p = list(target_pose)
             p[2] = float(z_cmd)
             self.cell.move_l(p, speed=self.cfg.speed_touchdown_m_s)
 
@@ -407,13 +469,13 @@ class InsideGearPolicy:
             res = probe_surface_z(
                 _move_z,
                 _read_z_fk,
-                z_start=z_start,
-                z_min=z_min,
+                z_start=float(z_start),
+                z_min=float(z_floor),
                 mode="stiff",
                 read_force_fn=_read_force,
                 step_m=self.cfg.touchdown_step_m,
                 force_threshold_n=self.cfg.touchdown_force_n,
-                retreat_m=0.0,  # Explicit relax sequence handles +1 mm backoff & +20 cm retract
+                retreat_m=0.0,  # Caller performs explicit backoff & retract
             )
             return {
                 "contact": True,
@@ -434,12 +496,13 @@ class InsideGearPolicy:
 
     def _guarded_touchdown_continuous(
         self,
-        plan: PlannedCycle,
+        target_pose: Sequence[float],
+        z_floor: float,
         baseline: np.ndarray,
     ) -> dict[str, Any]:
         """Smooth slow move_l with a concurrent wrench-polling thread calling cell.stop()."""
-        target = list(plan.place_pose)
-        target[2] = float(plan.z_touchdown_floor)
+        target = list(target_pose)
+        target[2] = float(z_floor)
 
         done_evt = threading.Event()
         contact_evt = threading.Event()
@@ -501,6 +564,17 @@ class InsideGearPolicy:
             "steps": 0,
         }
 
+    def _run_force_touchdown(
+        self,
+        target_pose: Sequence[float],
+        z_start: float,
+        z_floor: float,
+        baseline: np.ndarray,
+    ) -> dict[str, Any]:
+        if self.cfg.continuous_force_stop:
+            return self._guarded_touchdown_continuous(target_pose, z_floor, baseline)
+        return self._guarded_touchdown_stepped(target_pose, z_start, z_floor, baseline)
+
     def execute_cycle(
         self,
         pick_coords: Sequence[float],
@@ -519,11 +593,11 @@ class InsideGearPolicy:
         require_ready_mode(state)
         if "move_l" not in (self.caps.get("commands") or []):
             raise RuntimeError("This cell does not support 'move_l'.")
-        if self.cfg.use_force_touchdown and not plan.wrench_available:
+        if (self.cfg.use_force_touchdown or plan.use_force_pick) and not plan.wrench_available:
             raise RuntimeError(
                 f"Force-sensed touchdown requested, but wrench is unavailable ({plan.wrench_note}). "
                 "Run `python discover_frame.py --inspect` to check measured fields, or pass "
-                "--no-force-touchdown to fall back to calibrated Z positioning."
+                "--no-force-touchdown (and explicit Z) to fall back to calibrated Z positioning."
             )
 
         with SafeMotionContext(self.cell):
@@ -538,10 +612,48 @@ class InsideGearPolicy:
             print(f"[2/8] Moving to hover pick: {format_pose(plan.above_pick)}")
             self.cell.move_l(plan.above_pick, speed=self.cfg.speed_transit_m_s)
 
-            # 3. Linear insert into bore
-            self._gate("Step 3/8: Descend vertically into gear bore")
-            print(f"[3/8] Descending into bore: {format_pose(plan.pick_pose)}")
-            self.cell.move_l(plan.pick_pose, speed=self.cfg.speed_approach_m_s)
+            # 3. Insert into bore (force-sensed bottom-out + 2 mm backoff when Z unknown or enabled)
+            pick_td: dict[str, Any] | None = None
+            if plan.use_force_pick and self.cfg.air_test_offset_m == 0.0:
+                self._gate("Step 3/8: Force-sensed descent into bore -> bottom out -> +2 mm backoff")
+                print(f"[3/8] Approaching pre-pick search height: {format_pose(plan.pre_pick_touchdown)}")
+                self.cell.move_l(plan.pre_pick_touchdown, speed=self.cfg.speed_approach_m_s)
+                pick_baseline, pick_std = tare_wrench(self.cell, samples=5, delay_s=0.02)
+                print(
+                    f"      Wrench tared: Fz0={pick_baseline[2]:+.2f} N (std={pick_std[2]:.2f} N); "
+                    f"descending until |dFz|>={self.cfg.touchdown_force_n:.1f} N..."
+                )
+                pick_td = self._run_force_touchdown(
+                    plan.pick_pose,
+                    plan.pre_pick_touchdown[2],
+                    plan.z_pick_floor,
+                    pick_baseline,
+                )
+                print(
+                    f"      Pick touchdown: contact={pick_td['contact']}, "
+                    f"z_contact={pick_td['z_contact']*1000:.2f} mm, dFz={pick_td['dfz_n']:+.2f} N"
+                )
+                if not pick_td["contact"]:
+                    print(
+                        "      [ABORT] No bottom-out force detected during pick descent — "
+                        "retreating vertically without grasping!"
+                    )
+                    self.cell.move_l(plan.above_pick, speed=self.cfg.speed_approach_m_s)
+                    return {
+                        "status": "no_pick_touchdown_contact",
+                        "pick_touchdown": pick_td,
+                    }
+                pick_backoff_pose = list(plan.pick_pose)
+                pick_backoff_pose[2] = float(pick_td["z_contact"]) + self.cfg.pick_backoff_m
+                print(
+                    f"      Backing up +{self.cfg.pick_backoff_m*1000:.1f} mm before grasping "
+                    f"(Z={pick_backoff_pose[2]*1000:.2f} mm)..."
+                )
+                self.cell.move_l(pick_backoff_pose, speed=self.cfg.speed_touchdown_m_s)
+            else:
+                self._gate("Step 3/8: Descend vertically into gear bore")
+                print(f"[3/8] Descending into bore: {format_pose(plan.pick_pose)}")
+                self.cell.move_l(plan.pick_pose, speed=self.cfg.speed_approach_m_s)
 
             # 4. Inside-out grasp (closed -> open until 80 N by default, or stepped)
             self._gate("Step 4/8: Expand gripper outward until resistance (inside grasp)")
@@ -575,7 +687,6 @@ class InsideGearPolicy:
                     max_width_m=self.cfg.max_expand_width_m,
                     step_m=self.cfg.expand_step_m,
                     force_n=self.cfg.grasp_force_n,
-                    stall_lag_m=self.cfg.stall_lag_m,
                     tol_frac=self.cfg.grasp_tol_frac,
                     settle_s=min(self.cfg.grasp_settle_s, 0.10),
                     verbose=True,
@@ -632,10 +743,12 @@ class InsideGearPolicy:
                     f"      Wrench tared: Fz0={baseline[2]:+.2f} N (std={std[2]:.2f} N); "
                     f"descending until |dFz|>={self.cfg.touchdown_force_n:.1f} N..."
                 )
-                if self.cfg.continuous_force_stop:
-                    td = self._guarded_touchdown_continuous(plan, baseline)
-                else:
-                    td = self._guarded_touchdown_stepped(plan, baseline)
+                td = self._run_force_touchdown(
+                    plan.place_pose,
+                    plan.pre_touchdown[2],
+                    plan.z_touchdown_floor,
+                    baseline,
+                )
 
                 print(
                     f"      Touchdown result: contact={td['contact']}, "
@@ -686,6 +799,7 @@ class InsideGearPolicy:
         return {
             "status": "success",
             "grasp_width_m": float(v_post_expand["q_grip"]),
+            "pick_touchdown": pick_td,
             "touchdown": td,
             "final_pose": retract_pose,
         }
@@ -784,18 +898,18 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--cal-file", type=pathlib.Path, default=DEFAULT_CALIBRATION_PATH)
     p.add_argument("--mock", action="store_true", help="Use offline mock cell (only valid with --dry-run)")
 
-    # Coordinates (3D: x y z | 4D: x y z yaw_deg | 7D: x y z qx qy qz qw)
+    # Coordinates (2D: x y | 3D: x y z | 4D: x y z yaw_deg | 7D: x y z qx qy qz qw)
     p.add_argument(
         "--pick",
         type=float,
         nargs="+",
-        help="Pick pose in base frame: x y z [yaw_deg] or x y z qx qy qz qw (metres)",
+        help="Pick pose in base frame: x y (force-sensed Z), x y z [yaw_deg], or 7D pose (metres)",
     )
     p.add_argument(
         "--place",
         type=float,
         nargs="+",
-        help="Deposit pose in base frame: x y z [yaw_deg] or x y z qx qy qz qw (metres)",
+        help="Deposit pose in base frame: x y (force-sensed Z), x y z [yaw_deg], or 7D pose (metres)",
     )
     p.add_argument(
         "--from-cal",
@@ -848,6 +962,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--hold-force", type=float, default=None, help="Stepped-mode tighten/hold force N (default: 25)")
     p.add_argument("--stall-lag-mm", type=float, default=None, help="Stepped-mode lag threshold mm (default: 0.8)")
     p.add_argument("--grasp-wrench-n", type=float, default=None, help="Stepped-mode wrist |dF| trigger N (default: 1.5; 0=off)")
+    p.add_argument(
+        "--force-pick-touchdown",
+        action="store_true",
+        help="Force bottom-out + 2 mm backoff on pick even when explicit Z is passed (automatic for 2D x y)",
+    )
+    p.add_argument("--pick-backoff-mm", type=float, default=2.0, help="Upward backoff after pick bottom-out mm (default: 2.0)")
+    p.add_argument("--z-search-start", type=float, default=None, help="Start Z (m) for 2D (x, y) force-sensed descent")
+    p.add_argument("--z-search-floor", type=float, default=None, help="Hard floor Z (m) for 2D (x, y) force-sensed descent")
     p.add_argument("--touchdown-force", type=float, default=5.0, help="Bottom-out |dFz| threshold N (default: 5)")
     p.add_argument("--touchdown-step-mm", type=float, default=1.5, help="Stepped touchdown increment mm (default: 1.5)")
     p.add_argument(
@@ -992,6 +1114,10 @@ def main(argv: list[str] | None = None) -> int:
         speed_transit_m_s=args.speed_transit,
         speed_approach_m_s=args.speed_approach,
         speed_touchdown_m_s=args.speed_touchdown,
+        force_pick_touchdown=args.force_pick_touchdown,
+        pick_backoff_m=args.pick_backoff_mm / 1000.0,
+        z_search_start_m=args.z_search_start,
+        z_search_floor_m=args.z_search_floor,
         use_force_touchdown=not args.no_force_touchdown,
         continuous_force_stop=args.continuous_force_stop,
         touchdown_step_m=args.touchdown_step_mm / 1000.0,
@@ -1010,13 +1136,13 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.interactive:
         print("Interactive Inside-Out Gear Pick-and-Place PoC")
-        print("Enter coordinates in metres in robot base frame: 'x y z' or 'x y z yaw_deg' (or 'q' to quit).")
+        print("Enter coordinates in metres in robot base frame: 'x y' (force Z), 'x y z', or 'x y z yaw_deg' (or 'q' to quit).")
         while True:
             try:
-                pick = _parse_interactive_pose("\nPick  (x y z [yaw_deg]): ")
+                pick = _parse_interactive_pose("\nPick  (x y [z [yaw_deg]]): ")
                 if pick is None:
                     break
-                place = _parse_interactive_pose("Place (x y z [yaw_deg]): ")
+                place = _parse_interactive_pose("Place (x y [z [yaw_deg]]): ")
                 if place is None:
                     break
                 res = policy.execute_cycle(pick, place, dry_run=args.dry_run)

@@ -330,6 +330,47 @@ class TestInsideGearPolicy(unittest.TestCase):
         self.assertAlmostEqual(tilt_from_vertical_deg([1.0, 0.0, 0.0, 0.0]), 0.0, places=5)
         self.assertAlmostEqual(tilt_from_vertical_deg([0.0, 0.0, 0.0, 1.0]), 180.0, places=5)
 
+    def test_2d_xy_only_pick_and_place_force_bottom_out_without_calibration(self) -> None:
+        # Pure 2D (x, y) from vision with NO calibration dict at all:
+        # Pick bottoms out via wrench -> backs up +2 mm -> grasps -> lifts -> place bottoms out -> relaxes!
+        cell = MockCell(bore_stall_width_m=0.021, table_contact_z_m=0.018)
+        policy = InsideGearPolicy(
+            cell,
+            config=self._fast_cfg(
+                z_search_start_m=0.040,
+                z_search_floor_m=0.000,
+                pick_backoff_m=0.002,
+            ),
+            calibration={},
+        )
+        res = policy.execute_cycle([0.25, 0.62], [0.22, 0.70])
+        self.assertEqual(res["status"], "success")
+        self.assertIsNotNone(res["pick_touchdown"])
+        self.assertTrue(res["pick_touchdown"]["contact"])
+        self.assertTrue(res["touchdown"]["contact"])
+
+        z_pick_contact = res["pick_touchdown"]["z_contact"]
+        # Find the first outward grasp step (0.004 m) and check the move_l right before it was z_pick_contact + 2 mm
+        first_expand_idx = next(
+            i for i, e in enumerate(cell.log) if e[0] == "gripper_move" and e[1] > 0.0
+        )
+        move_before_grasp = cell.log[first_expand_idx - 1]
+        self.assertEqual(move_before_grasp[0], "move_l")
+        self.assertAlmostEqual(move_before_grasp[1][2], z_pick_contact + 0.002, places=5)
+
+    def test_2d_xy_pick_aborts_if_no_bottom_out_contact(self) -> None:
+        cell = MockCell(bore_stall_width_m=0.021, table_contact_z_m=None)
+        policy = InsideGearPolicy(
+            cell,
+            config=self._fast_cfg(z_search_start_m=0.040, z_search_floor_m=0.010),
+            calibration={},
+        )
+        res = policy.execute_cycle([0.25, 0.62], [0.22, 0.70])
+        self.assertEqual(res["status"], "no_pick_touchdown_contact")
+        # Never attempted outward grasp
+        expand_cmds = [e for e in cell.log if e[0] == "gripper_move" and e[1] > 0.0]
+        self.assertEqual(expand_cmds, [])
+
     def test_missing_wrench_raises_clear_error(self) -> None:
         cell = MockCell(wrench_available=False)
         policy = InsideGearPolicy(cell, config=self._fast_cfg(use_force_touchdown=True))
