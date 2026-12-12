@@ -6,17 +6,25 @@ Runs completely offline using a physics-aware MockCell — touches no network or
 from __future__ import annotations
 
 import math
+import pathlib
+import sys
 import time
 import unittest
 from typing import Any
 
 import numpy as np
 
+_REPO_ROOT = str(pathlib.Path(__file__).resolve().parents[2])
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
+
 from scripts.gear_grasp.cell_helpers import (
     parse_pose_input,
     quat_xyzw_to_rotmat,
     rotate_quat_about_base_z,
     rotmat_to_quat_xyzw,
+    stepped_inside_grasp,
+    tilt_from_vertical_deg,
     tool_z_axis_in_base,
 )
 from scripts.gear_grasp.gear_pick_place import InsideGearPolicy, PolicyConfig
@@ -28,7 +36,9 @@ class MockCell:
     def __init__(
         self,
         *,
-        bore_stall_width_m: float | None = 0.014,
+        bore_stall_width_m: float | None = 0.021,
+        report_holding_on_outward: bool = True,
+        wrench_spike_at_width_m: float | None = None,
         slip_on_lift: bool = False,
         table_contact_z_m: float | None = 0.018,
         wrench_available: bool = True,
@@ -38,6 +48,8 @@ class MockCell:
         slow_move_delay_s: float = 0.0,
     ) -> None:
         self.bore_stall_width_m = bore_stall_width_m
+        self.report_holding_on_outward = report_holding_on_outward
+        self.wrench_spike_at_width_m = wrench_spike_at_width_m
         self.slip_on_lift = slip_on_lift
         self.table_contact_z_m = table_contact_z_m
         self.wrench_available = wrench_available
@@ -47,7 +59,7 @@ class MockCell:
 
         self.pose = [0.30, 0.0, 0.25, 1.0, 0.0, 0.0, 0.0]  # top-down (tool Z = -Z)
         self.joints = [0.0, -1.57, 1.57, -1.57, -1.57, wrist_angle_rad]
-        self.width = 0.0
+        self.width = 0.0159
         self.holding = False
         self.stopped = False
         self.log: list[tuple[str, Any]] = []
@@ -68,12 +80,15 @@ class MockCell:
 
     def state(self) -> dict[str, Any]:
         if self.wrench_available:
+            fx = 0.1
             fz = self.wrench_bias_fz
             if self.table_contact_z_m is not None and self.pose[2] <= self.table_contact_z_m:
                 # Simulate stiff upward table reaction force
                 penetration = self.table_contact_z_m - self.pose[2]
                 fz += 8.0 + 2000.0 * penetration
-            wrench = [0.1, -0.2, fz, 0.0, 0.0, 0.0]
+            if self.wrench_spike_at_width_m is not None and self.width >= self.wrench_spike_at_width_m:
+                fx += 2.4
+            wrench = [fx, -0.2, fz, 0.0, 0.0, 0.0]
         else:
             wrench = [float("nan")] * 6
         return {
@@ -96,8 +111,12 @@ class MockCell:
         if width > self.width and self.bore_stall_width_m is not None:
             if width > self.bore_stall_width_m:
                 self.width = self.bore_stall_width_m
-                self.holding = True
-                return {"width": self.width, "holding": True, "reached_goal": False}
+                self.holding = bool(self.report_holding_on_outward)
+                return {
+                    "width": self.width,
+                    "holding": self.holding,
+                    "reached_goal": not self.report_holding_on_outward,
+                }
         self.width = float(width)
         self.holding = False
         return {"width": self.width, "holding": False, "reached_goal": True}
@@ -126,8 +145,8 @@ class MockCell:
                 raise RuntimeError("stopped by cell.stop()")
         else:
             # Simulate lift slip if configured
-            if self.slip_on_lift and self.holding and target_z > start_z + 0.03:
-                self.width = 0.140
+            if self.slip_on_lift and self.width > 0.018 and target_z > start_z + 0.03:
+                self.width = 0.026
                 self.holding = False
             self.pose = [float(v) for v in pose]
         return "ok"
@@ -182,15 +201,29 @@ class TestInsideGearPolicy(unittest.TestCase):
         base.update(overrides)
         return PolicyConfig(**base)
 
-    def test_success_small_bore_and_exact_relax_sequence(self) -> None:
-        # 22 mm sun/planet gear bore stalling at 14 mm, table contact at Z = 0.018 m
-        cell = MockCell(bore_stall_width_m=0.014, table_contact_z_m=0.018)
+    def test_success_small_bore_force_80n_and_exact_relax_sequence(self) -> None:
+        # Default force mode: closed (0 mm) -> open (140 mm) until 80 N resistance (stalls at 21.0 mm)
+        cell = MockCell(bore_stall_width_m=0.021, table_contact_z_m=0.018)
         policy = InsideGearPolicy(cell, config=self._fast_cfg(), calibration={"surface_z_m": 0.010})
 
         res = policy.execute_cycle([0.35, -0.15, 0.020], [0.45, 0.15, 0.020])
         self.assertEqual(res["status"], "success")
-        self.assertAlmostEqual(res["grasp_width_m"], 0.014, places=5)
+        self.assertAlmostEqual(res["grasp_width_m"], 0.021, places=5)
         self.assertTrue(res["touchdown"]["contact"])
+
+        grip_cmds = [entry for entry in cell.log if entry[0] == "gripper_move"]
+        self.assertEqual(
+            grip_cmds[:7],
+            [
+                ("gripper_move", 0.0, 15.0),
+                ("gripper_move", 0.004, 80.0),
+                ("gripper_move", 0.008, 80.0),
+                ("gripper_move", 0.012, 80.0),
+                ("gripper_move", 0.016, 80.0),
+                ("gripper_move", 0.02, 80.0),
+                ("gripper_move", 0.024, 80.0),
+            ],
+        )
 
         z_contact = res["touchdown"]["z_contact"]
         self.assertLessEqual(z_contact, 0.018 + 1e-6)
@@ -203,25 +236,71 @@ class TestInsideGearPolicy(unittest.TestCase):
         self.assertEqual(tail[2][0], "move_l")
         self.assertAlmostEqual(tail[2][1][2], z_contact + 0.200, places=5)
 
-    def test_size_agnostic_ring_gear_internal_grasp(self) -> None:
-        # 116 mm ring gear stalling at 110 mm with the exact same default max_expand_width=0.140 m
+    def test_stepped_mode_small_bore_tightens_plus_one_step(self) -> None:
+        cell = MockCell(bore_stall_width_m=0.021, table_contact_z_m=0.018)
+        policy = InsideGearPolicy(
+            cell,
+            config=self._fast_cfg(grasp_mode="stepped"),
+            calibration={"surface_z_m": 0.010},
+        )
+        res = policy.execute_cycle([0.35, -0.15, 0.020], [0.45, 0.15, 0.020])
+        self.assertEqual(res["status"], "success")
+        grip_cmds = [entry for entry in cell.log if entry[0] == "gripper_move"]
+        self.assertEqual(
+            grip_cmds[:4],
+            [
+                ("gripper_move", 0.0, 15.0),
+                ("gripper_move", 0.02, 10.0),
+                ("gripper_move", 0.022, 10.0),
+                ("gripper_move", 0.024, 25.0),
+            ],
+        )
+
+    def test_stepped_grasp_lag_only_and_wrench_triggers(self) -> None:
+        # Case A: driver returns holding=False & reached_goal=True, but jaw stalls at 21.0 mm on 22.0 mm cmd (1.0 mm lag)
+        cell_lag = MockCell(bore_stall_width_m=0.021, report_holding_on_outward=False)
+        res_lag = stepped_inside_grasp(cell_lag, settle_s=0.0, verbose=False)
+        self.assertTrue(res_lag["grasped"])
+        self.assertEqual(res_lag["reasons"], ["lag"])
+        self.assertAlmostEqual(res_lag["contact_width_m"], 0.022, places=5)
+        self.assertAlmostEqual(res_lag["hold_cmd_m"], 0.024, places=5)
+
+        # Case B: no stall lag, but wrist wrench spikes at 22 mm -> triggers tighten +1 step
+        cell_w = MockCell(bore_stall_width_m=None, wrench_spike_at_width_m=0.022)
+        res_w = stepped_inside_grasp(cell_w, settle_s=0.0, verbose=False)
+        self.assertTrue(res_w["grasped"])
+        self.assertEqual(res_w["reasons"], ["wrench"])
+        self.assertAlmostEqual(res_w["contact_width_m"], 0.022, places=5)
+        self.assertAlmostEqual(res_w["hold_cmd_m"], 0.024, places=5)
+
+    def test_size_agnostic_ring_gear_internal_grasp_force_80n(self) -> None:
+        # 116 mm ring gear stalling at 110 mm with the exact same default force=80 N mode
         cell = MockCell(bore_stall_width_m=0.110, table_contact_z_m=0.018)
         policy = InsideGearPolicy(cell, config=self._fast_cfg())
         res = policy.execute_cycle([0.35, -0.15, 0.020], [0.45, 0.15, 0.020])
         self.assertEqual(res["status"], "success")
         self.assertAlmostEqual(res["grasp_width_m"], 0.110, places=5)
 
-    def test_missed_grasp_aborts_contracts_and_retreats(self) -> None:
-        # bore_stall_width_m=None -> expands freely to 0.140 m -> missed!
+    def test_missed_grasp_force_mode_aborts_and_retreats(self) -> None:
+        # bore_stall_width_m=None -> expands freely to 140 mm with no resistance -> aborts & retreats
         cell = MockCell(bore_stall_width_m=None, table_contact_z_m=0.018)
         policy = InsideGearPolicy(cell, config=self._fast_cfg())
         res = policy.execute_cycle([0.35, -0.15, 0.020], [0.45, 0.15, 0.020])
         self.assertEqual(res["status"], "missed_grasp")
         self.assertEqual(cell.width, 0.0)
-        self.assertAlmostEqual(cell.pose[2], 0.100, places=5)  # retreated to above_pick (0.02 + 0.08)
+        self.assertAlmostEqual(cell.pose[2], 0.100, places=5)
+
+    def test_missed_grasp_stepped_mode_capped_at_26mm(self) -> None:
+        cell = MockCell(bore_stall_width_m=None, table_contact_z_m=0.018)
+        policy = InsideGearPolicy(cell, config=self._fast_cfg(grasp_mode="stepped"))
+        res = policy.execute_cycle([0.35, -0.15, 0.020], [0.45, 0.15, 0.020])
+        self.assertEqual(res["status"], "missed_grasp")
+        max_cmd = max(entry[1] for entry in cell.log if entry[0] == "gripper_move")
+        self.assertLessEqual(max_cmd, 0.026 + 1e-6)
+        self.assertEqual(cell.width, 0.0)
 
     def test_slip_on_lift_aborts_before_transit(self) -> None:
-        cell = MockCell(bore_stall_width_m=0.014, slip_on_lift=True, table_contact_z_m=0.018)
+        cell = MockCell(bore_stall_width_m=0.021, slip_on_lift=True, table_contact_z_m=0.018)
         policy = InsideGearPolicy(cell, config=self._fast_cfg())
         res = policy.execute_cycle([0.35, -0.15, 0.020], [0.45, 0.15, 0.020])
         self.assertEqual(res["status"], "slipped_on_lift")
@@ -230,7 +309,7 @@ class TestInsideGearPolicy(unittest.TestCase):
 
     def test_no_touchdown_refuses_midair_drop(self) -> None:
         # No table contact anywhere -> must refuse releasing mid-air and retreat holding part
-        cell = MockCell(bore_stall_width_m=0.014, table_contact_z_m=None)
+        cell = MockCell(bore_stall_width_m=0.021, table_contact_z_m=None)
         policy = InsideGearPolicy(cell, config=self._fast_cfg())
         res = policy.execute_cycle([0.35, -0.15, 0.020], [0.45, 0.15, 0.020])
         self.assertEqual(res["status"], "no_touchdown_contact")
@@ -238,7 +317,7 @@ class TestInsideGearPolicy(unittest.TestCase):
         self.assertAlmostEqual(cell.pose[2], 0.100, places=5)  # retreated safely above place
 
     def test_continuous_force_stop_mode(self) -> None:
-        cell = MockCell(bore_stall_width_m=0.014, table_contact_z_m=0.020, slow_move_delay_s=0.3)
+        cell = MockCell(bore_stall_width_m=0.021, table_contact_z_m=0.020, slow_move_delay_s=0.3)
         policy = InsideGearPolicy(cell, config=self._fast_cfg(continuous_force_stop=True))
         res = policy.execute_cycle([0.35, -0.15, 0.020], [0.45, 0.15, 0.020])
         self.assertEqual(res["status"], "success")
@@ -246,6 +325,10 @@ class TestInsideGearPolicy(unittest.TestCase):
         self.assertIn(("stop",), cell.log)
         z_contact = res["touchdown"]["z_contact"]
         self.assertAlmostEqual(res["final_pose"][2], z_contact + 0.200, places=4)
+
+    def test_tilt_from_vertical_deg(self) -> None:
+        self.assertAlmostEqual(tilt_from_vertical_deg([1.0, 0.0, 0.0, 0.0]), 0.0, places=5)
+        self.assertAlmostEqual(tilt_from_vertical_deg([0.0, 0.0, 0.0, 1.0]), 180.0, places=5)
 
     def test_missing_wrench_raises_clear_error(self) -> None:
         cell = MockCell(wrench_available=False)

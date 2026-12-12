@@ -32,6 +32,10 @@ from typing import Any
 
 import numpy as np
 
+_REPO_ROOT = str(pathlib.Path(__file__).resolve().parents[2])
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
+
 from scripts.gear_grasp.cell_helpers import (
     DEFAULT_CALIBRATION_PATH,
     DEFAULT_HOST,
@@ -177,8 +181,8 @@ def cmd_freedrive(cell: Any, host: str, cal_path: pathlib.Path) -> int:
     freedrive_on = False
 
     try:
-        print(f"Enabling freedrive: {cell.freedrive(True)}")
         freedrive_on = True
+        print(f"Enabling freedrive: {cell.freedrive(True)}")
         print("Freedrive ACTIVE. Move arm gently; enter command + Enter (or 'q' to finish):\n")
 
         while True:

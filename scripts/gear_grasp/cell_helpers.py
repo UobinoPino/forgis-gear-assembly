@@ -309,6 +309,13 @@ def tool_z_axis_in_base(quat_xyzw: Sequence[float]) -> np.ndarray:
     return quat_xyzw_to_rotmat(quat_xyzw)[:, 2]
 
 
+def tilt_from_vertical_deg(quat_xyzw: Sequence[float]) -> float:
+    """Angle in degrees between the tool +Z axis and straight-down base -Z."""
+    tz = tool_z_axis_in_base(quat_xyzw)
+    cos_a = float(np.clip(-tz[2], -1.0, 1.0))
+    return math.degrees(math.acos(cos_a))
+
+
 def parse_pose_input(
     values: Sequence[float],
     default_quat_xyzw: Sequence[float],
@@ -460,3 +467,341 @@ def confirm_go(prompt: str) -> bool:
     """Requires the operator to type 'go' before executing a physical robot action."""
     ans = input(f'{prompt} — type "go" to proceed (anything else aborts): ').strip().lower()
     return ans == "go"
+
+
+# ---------------------------------------------------------------------------
+# Force-Limited Closed-to-Open Inside-Out Grasp (4 mm steps up to 80 N)
+# ---------------------------------------------------------------------------
+def expand_until_force(
+    cell: Any,
+    *,
+    insert_width_m: float = 0.0,
+    max_width_m: float = 0.140,
+    step_m: float = 0.004,
+    force_n: float = 80.0,
+    tol_frac: float = 0.02,
+    settle_s: float = 0.10,
+    verbose: bool = True,
+    air_test: bool = False,
+) -> dict[str, Any]:
+    """Steps gripper outward by step_m (default 4 mm) from closed toward max_width_m at force_n (80 N).
+
+    Stops only when the Robotiq controller itself signals it hit the force limit
+    (`holding=True`, `grip_detected=True`, or `reached_goal=False`), so the clamp
+    builds up to the full requested force_n instead of stopping early on position lag.
+    """
+    if float(step_m) <= 0.0:
+        raise ValueError(f"step_m must be positive, got {step_m}")
+
+    baseline: np.ndarray | None = None
+    try:
+        caps = cell.capabilities()
+        st = cell.state()
+        w_ok, _ = check_wrench_available(caps, st)
+        if w_ok:
+            baseline, _ = tare_wrench(cell, samples=3, delay_s=0.015)
+    except Exception:  # noqa: BLE001
+        baseline = None
+
+    g_before = cell.gripper_state()
+    raw_start = g_before.get("width", insert_width_m)
+    start_w = (
+        float(raw_start)
+        if raw_start is not None and math.isfinite(float(raw_start))
+        else float(insert_width_m)
+    )
+
+    # Build ascending 4 mm step targets from current closed width up to max_width_m
+    targets: list[float] = []
+    cur = start_w + float(step_m)
+    while cur < float(max_width_m) - 1e-6:
+        targets.append(round(cur, 5))
+        cur += float(step_m)
+    if not targets or targets[-1] < float(max_width_m) - 1e-6:
+        targets.append(float(max_width_m))
+
+    if verbose:
+        print(
+            f"  [expand-to-force] start={start_w*1000:.1f} mm -> max={max_width_m*1000:.1f} mm "
+            f"(step={step_m*1000:.1f} mm, force={force_n:.1f} N)"
+        )
+        print("  step  cmd(mm)  meas(mm)  lag(mm)  holding  reached  |dF|(N)  status")
+
+    trace: list[dict[str, Any]] = []
+    last_w = start_w
+    last_holding = False
+    last_reached: Any = True
+    last_wrench = float("nan")
+
+    for idx, w_cmd in enumerate(targets, start=1):
+        res = cell.gripper_move(float(w_cmd), float(force_n))
+        if settle_s > 0.0:
+            time.sleep(float(settle_s))
+
+        g_after = cell.gripper_state()
+        raw_w = g_after.get("width", res.get("width", float("nan")))
+        w_meas = float(raw_w) if raw_w is not None else float("nan")
+        if math.isfinite(w_meas):
+            last_w = w_meas
+
+        lag_m = (w_cmd - w_meas) if math.isfinite(w_meas) else float("nan")
+        reached_goal = res.get("reached_goal")
+        driver_holding = bool(
+            res.get("holding", False)
+            or g_after.get("grip_detected", False)
+            or (reached_goal is False)
+        )
+
+        wrench_norm = float("nan")
+        if baseline is not None:
+            try:
+                wd = read_wrench_delta(cell, baseline)
+                wrench_norm = float(wd["force_norm"])
+            except Exception:  # noqa: BLE001
+                pass
+
+        last_holding = driver_holding
+        last_reached = reached_goal
+        last_wrench = wrench_norm
+
+        reasons: list[str] = []
+        if res.get("holding", False) or g_after.get("grip_detected", False):
+            reasons.append("holding")
+        if reached_goal is False:
+            reasons.append("not_reached")
+
+        trace.append(
+            {
+                "step": idx,
+                "cmd_width_m": w_cmd,
+                "measured_width_m": w_meas,
+                "lag_m": lag_m,
+                "holding": driver_holding,
+                "reached_goal": reached_goal,
+                "wrench_norm_n": wrench_norm,
+                "reasons": reasons,
+            }
+        )
+
+        if verbose:
+            meas_s = f"{w_meas*1000:7.2f}" if math.isfinite(w_meas) else "    NaN"
+            lag_s = f"{lag_m*1000:+7.2f}" if math.isfinite(lag_m) else "    NaN"
+            df_s = f"{wrench_norm:6.2f}" if math.isfinite(wrench_norm) else "   N/A"
+            st_s = f"GRASPED ({', '.join(reasons)})" if reasons else "-"
+            print(
+                f"  {idx:4d}  {w_cmd*1000:7.2f}  {meas_s}  {lag_s}  "
+                f"{str(driver_holding):>7s}  {str(reached_goal):>7s}  {df_s}  {st_s}"
+            )
+
+        if reasons:
+            margin_m = (float(max_width_m) - w_meas) if math.isfinite(w_meas) else float("nan")
+            return {
+                "grasped": True,
+                "grasped_raw": True,
+                "contact_step": idx,
+                "contact_width_m": w_cmd,
+                "q_grip": w_meas,
+                "final_width_m": w_meas,
+                "hold_cmd_m": w_cmd,
+                "force_n": float(force_n),
+                "driver_holding": driver_holding,
+                "reached_goal": reached_goal,
+                "margin": margin_m,
+                "wrench_norm_n": wrench_norm,
+                "reasons": reasons,
+                "trace": trace,
+            }
+
+    # Reached max_width_m without triggering stall/holding -> verify via polarity-inverted check
+    if math.isfinite(last_w) and float(max_width_m) > float(insert_width_m):
+        check = grasp_helpers.verify_grasp(
+            lambda: last_w,
+            empty_closed=float(max_width_m),
+            open_cmd=float(insert_width_m),
+            tol_frac=float(tol_frac),
+        )
+        grasped_raw = bool(check["grasped"])
+        margin_m = float(check["margin"])
+    else:
+        grasped_raw = False
+        margin_m = float("nan")
+
+    grasped = True if air_test else grasped_raw
+    if verbose:
+        print(
+            f"  [expand-to-force] Reached max width {max_width_m*1000:.1f} mm "
+            f"(final={last_w*1000:.2f} mm) -> {'GRASPED' if grasped else 'MISSED'}"
+        )
+
+    return {
+        "grasped": grasped,
+        "grasped_raw": grasped_raw,
+        "contact_step": None,
+        "contact_width_m": None,
+        "q_grip": last_w,
+        "final_width_m": last_w,
+        "hold_cmd_m": float(max_width_m),
+        "force_n": float(force_n),
+        "driver_holding": last_holding,
+        "reached_goal": last_reached,
+        "margin": margin_m,
+        "wrench_norm_n": last_wrench,
+        "reasons": [],
+        "trace": trace,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Stepped Force/Contact-Sensed Inside-Out Grasp (for 22 mm sun/planet bores)
+# ---------------------------------------------------------------------------
+def stepped_inside_grasp(
+    cell: Any,
+    *,
+    step_widths_m: Sequence[float] = (0.020, 0.022, 0.024, 0.026),
+    extra_step_m: float = 0.002,
+    max_tight_width_m: float = 0.028,
+    probe_force_n: float = 10.0,
+    hold_force_n: float = 25.0,
+    stall_lag_m: float = 0.0008,
+    wrench_threshold_n: float | None = 1.5,
+    settle_s: float = 0.15,
+    verbose: bool = True,
+    air_test: bool = False,
+) -> dict[str, Any]:
+    """Expands the gripper in discrete steps, stops on contact/force, then tightens +1 step.
+
+    Detects contact at each step via:
+      1. Robotiq driver stall/holding flags (`holding`, `grip_detected`, `reached_goal=False`)
+      2. Jaw position lag (`cmd_width - measured_width >= stall_lag_m`)
+      3. Optional UR12e wrist wrench delta (`||dF|| >= wrench_threshold_n`)
+    """
+    steps = [float(w) for w in step_widths_m]
+    if not steps:
+        raise ValueError("step_widths_m must contain at least one target width.")
+
+    baseline: np.ndarray | None = None
+    if wrench_threshold_n is not None and float(wrench_threshold_n) > 0.0:
+        try:
+            caps = cell.capabilities()
+            st = cell.state()
+            w_ok, _ = check_wrench_available(caps, st)
+            if w_ok:
+                baseline, _ = tare_wrench(cell, samples=4, delay_s=0.015)
+        except Exception:  # noqa: BLE001
+            baseline = None
+
+    if verbose:
+        print(
+            "  step  cmd(mm)  meas(mm)  lag(mm)  holding  reached  |dF|(N)  trigger"
+        )
+
+    trace: list[dict[str, Any]] = []
+    last_w_meas = float("nan")
+
+    for idx, w_cmd in enumerate(steps, start=1):
+        res = cell.gripper_move(w_cmd, float(probe_force_n))
+        if settle_s > 0.0:
+            time.sleep(float(settle_s))
+        gstate = cell.gripper_state()
+
+        raw_w = gstate.get("width", res.get("width", float("nan")))
+        w_meas = float(raw_w) if raw_w is not None else float("nan")
+        last_w_meas = w_meas
+        lag_m = (w_cmd - w_meas) if math.isfinite(w_meas) else float("nan")
+
+        driver_holding = bool(res.get("holding", False) or gstate.get("grip_detected", False))
+        reached_goal = res.get("reached_goal")
+        short_of_goal = reached_goal is False
+        lag_hit = bool(math.isfinite(lag_m) and lag_m >= float(stall_lag_m))
+
+        wrench_norm = float("nan")
+        wrench_hit = False
+        if baseline is not None:
+            try:
+                wd = read_wrench_delta(cell, baseline)
+                wrench_norm = float(wd["force_norm"])
+                wrench_hit = bool(wrench_norm >= float(wrench_threshold_n))
+            except Exception:  # noqa: BLE001
+                pass
+
+        reasons: list[str] = []
+        if driver_holding:
+            reasons.append("holding")
+        if short_of_goal:
+            reasons.append("not_reached")
+        if lag_hit:
+            reasons.append("lag")
+        if wrench_hit:
+            reasons.append("wrench")
+
+        row = {
+            "step": idx,
+            "cmd_width_m": w_cmd,
+            "measured_width_m": w_meas,
+            "lag_m": lag_m,
+            "holding": driver_holding,
+            "reached_goal": reached_goal,
+            "wrench_norm_n": wrench_norm,
+            "reasons": reasons,
+        }
+        trace.append(row)
+
+        if verbose:
+            meas_s = f"{w_meas*1000:7.2f}" if math.isfinite(w_meas) else "    NaN"
+            lag_s = f"{lag_m*1000:+7.2f}" if math.isfinite(lag_m) else "    NaN"
+            df_s = f"{wrench_norm:6.2f}" if math.isfinite(wrench_norm) else "   N/A"
+            trig_s = f"HIT ({', '.join(reasons)})" if reasons else "-"
+            print(
+                f"  {idx:4d}  {w_cmd*1000:7.2f}  {meas_s}  {lag_s}  "
+                f"{str(driver_holding):>7s}  {str(reached_goal):>7s}  {df_s}  {trig_s}"
+            )
+
+        if reasons:
+            w_tight = min(w_cmd + float(extra_step_m), float(max_tight_width_m))
+            if w_tight < w_cmd:
+                w_tight = w_cmd
+            hold_res = cell.gripper_move(w_tight, float(hold_force_n))
+            if settle_s > 0.0:
+                time.sleep(float(settle_s))
+            final_gstate = cell.gripper_state()
+            raw_final = final_gstate.get("width", hold_res.get("width", w_meas))
+            w_final = float(raw_final) if raw_final is not None else w_meas
+            final_holding = bool(
+                hold_res.get("holding", False)
+                or final_gstate.get("grip_detected", False)
+                or driver_holding
+            )
+            if verbose:
+                print(
+                    f"  [TIGHTEN] Contact at {w_cmd*1000:.1f} mm ({', '.join(reasons)}) -> "
+                    f"+1 step to {w_tight*1000:.1f} mm @ {hold_force_n:.1f} N -> "
+                    f"final width={w_final*1000:.2f} mm, holding={final_holding}"
+                )
+            return {
+                "grasped": True,
+                "contact_step": idx,
+                "contact_width_m": w_cmd,
+                "hold_cmd_m": w_tight,
+                "final_width_m": w_final,
+                "q_grip": w_final,
+                "driver_holding": final_holding,
+                "reasons": reasons,
+                "trace": trace,
+            }
+
+    if verbose:
+        print(
+            f"  [NO CONTACT] Reached max step {steps[-1]*1000:.1f} mm without detecting resistance."
+        )
+    return {
+        "grasped": bool(air_test),
+        "grasped_raw": False,
+        "contact_step": None,
+        "contact_width_m": None,
+        "hold_cmd_m": steps[-1],
+        "final_width_m": last_w_meas,
+        "q_grip": last_w_meas,
+        "driver_holding": False,
+        "reasons": [],
+        "trace": trace,
+    }

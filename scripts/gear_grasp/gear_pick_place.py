@@ -39,6 +39,10 @@ from typing import Any, Sequence
 
 import numpy as np
 
+_REPO_ROOT = str(pathlib.Path(__file__).resolve().parents[2])
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
+
 from scripts.gear_grasp.cell_helpers import (
     DEFAULT_CALIBRATION_PATH,
     DEFAULT_HOST,
@@ -48,6 +52,7 @@ from scripts.gear_grasp.cell_helpers import (
     check_wrench_available,
     confirm_go,
     connect_cell,
+    expand_until_force,
     format_pose,
     grasp_helpers,
     load_calibration,
@@ -56,6 +61,7 @@ from scripts.gear_grasp.cell_helpers import (
     quat_normalize_xyzw,
     read_wrench_delta,
     require_ready_mode,
+    stepped_inside_grasp,
     tare_wrench,
 )
 
@@ -65,12 +71,23 @@ class PolicyConfig:
     """Motion, gripper, and force-sensing parameters for inside-out gear pick-and-place."""
 
     # Gripper parameters (Robotiq 2F-140 + tapered pink fingertips)
+    grasp_mode: str = "force"  # "force" (4 mm steps closed->open until 80 N) or "stepped" (fixed list + tighten)
     insert_width_m: float = 0.0
     max_expand_width_m: float = 0.140
-    grasp_force_n: float = 20.0
+    expand_step_m: float = 0.004
+    grasp_force_n: float = 80.0
     release_force_n: float = 15.0
     grasp_tol_frac: float = 0.02
     grasp_settle_s: float = 0.25
+    post_lift_slip_tol_m: float = 0.0015
+    # Stepped-mode parameters (used when grasp_mode == "stepped")
+    step_widths_m: tuple[float, ...] = (0.020, 0.022, 0.024, 0.026)
+    extra_step_m: float = 0.002
+    max_tight_width_m: float = 0.028
+    probe_force_n: float = 10.0
+    hold_force_n: float = 25.0
+    stall_lag_m: float = 0.0008
+    grasp_wrench_threshold_n: float | None = 1.5
 
     # Cartesian clearances & speeds (SI: m, m/s)
     approach_clearance_m: float = 0.08
@@ -86,7 +103,7 @@ class PolicyConfig:
     touchdown_search_margin_m: float = 0.008
     touchdown_step_m: float = 0.0015
     touchdown_force_n: float = 5.0
-    relax_backoff_m: float = 0.001   # +1 mm upward after bottoming out
+    relax_backoff_m: float = 0.002   # +2 mm upward after bottoming out
     relax_retract_m: float = 0.200   # +20 cm upward above deposited part, then stop
     release_without_contact: bool = False
 
@@ -247,10 +264,18 @@ class InsideGearPolicy:
         print(f"  1. Pre-close gripper:  width={self.cfg.insert_width_m*1000:.1f} mm, force={self.cfg.release_force_n:.1f} N")
         print(f"  2. Hover pick:         {format_pose(plan.above_pick)} @ {self.cfg.speed_transit_m_s:.3f} m/s")
         print(f"  3. Insert into bore:   {format_pose(plan.pick_pose)} @ {self.cfg.speed_approach_m_s:.3f} m/s")
-        print(
-            f"  4. Inside-out grasp:   expand -> {self.cfg.max_expand_width_m*1000:.1f} mm "
-            f"(stops on resistance at {self.cfg.grasp_force_n:.1f} N) + verify_grasp"
-        )
+        if self.cfg.grasp_mode == "stepped":
+            steps_s = "/".join(f"{w*1000:.0f}" for w in self.cfg.step_widths_m)
+            print(
+                f"  4. Inside-out grasp:   stepped [{steps_s}] mm @ {self.cfg.probe_force_n:.1f} N -> "
+                f"+{self.cfg.extra_step_m*1000:.1f} mm tighten @ {self.cfg.hold_force_n:.1f} N "
+                f"(cap {self.cfg.max_tight_width_m*1000:.1f} mm)"
+            )
+        else:
+            print(
+                f"  4. Inside-out grasp:   closed -> open by {self.cfg.expand_step_m*1000:.1f} mm steps up to "
+                f"{self.cfg.max_expand_width_m*1000:.1f} mm until {self.cfg.grasp_force_n:.1f} N resistance"
+            )
         print(f"  5. Vertical lift:      {format_pose(plan.above_pick)} @ {self.cfg.speed_approach_m_s:.3f} m/s + verify_grasp")
         print(f"  6. Transit to deposit: {format_pose(plan.above_place)} @ {self.cfg.speed_transit_m_s:.3f} m/s")
         print(f"  7. Pre-touchdown:      {format_pose(plan.pre_touchdown)} @ {self.cfg.speed_approach_m_s:.3f} m/s")
@@ -325,6 +350,35 @@ class InsideGearPolicy:
             check["grasped_raw"] = check["grasped"]
             check["grasped"] = True
         return check
+
+    def _verify_post_lift_stepped(self, post_expand: dict[str, Any]) -> dict[str, Any]:
+        """Verifies gear stayed held after vertical lift in stepped grasp mode."""
+        gstate = self.cell.gripper_state()
+        w_lift = float(gstate.get("width", float("nan")))
+        driver_holding = bool(gstate.get("grip_detected", False))
+        w_prev = float(post_expand.get("final_width_m", float("nan")))
+        hold_cmd = float(post_expand.get("hold_cmd_m", float("nan")))
+
+        if self.cfg.air_test_offset_m > 0.0:
+            return {"grasped": True, "q_grip": w_lift, "driver_holding": driver_holding}
+
+        if math.isfinite(w_lift) and math.isfinite(w_prev):
+            drift_out = w_lift - w_prev
+            slipped_drift = drift_out > self.cfg.post_lift_slip_tol_m
+            snapped_to_cmd = (
+                math.isfinite(hold_cmd)
+                and (hold_cmd - w_prev) > 0.0005
+                and w_lift >= (hold_cmd - 0.0002)
+                and not driver_holding
+            )
+            grasped = not (slipped_drift or snapped_to_cmd)
+            return {
+                "grasped": grasped,
+                "q_grip": w_lift,
+                "drift_out_m": drift_out,
+                "driver_holding": driver_holding,
+            }
+        return {"grasped": driver_holding, "q_grip": w_lift, "driver_holding": driver_holding}
 
     def _guarded_touchdown_stepped(
         self,
@@ -489,16 +543,45 @@ class InsideGearPolicy:
             print(f"[3/8] Descending into bore: {format_pose(plan.pick_pose)}")
             self.cell.move_l(plan.pick_pose, speed=self.cfg.speed_approach_m_s)
 
-            # 4. Expand outward until force resistance (size-agnostic inside grasp)
+            # 4. Inside-out grasp (closed -> open until 80 N by default, or stepped)
             self._gate("Step 4/8: Expand gripper outward until resistance (inside grasp)")
-            print(
-                f"[4/8] Expanding gripper toward {self.cfg.max_expand_width_m*1000:.1f} mm "
-                f"at {self.cfg.grasp_force_n:.1f} N..."
-            )
-            grip_res = self.cell.gripper_move(self.cfg.max_expand_width_m, self.cfg.grasp_force_n)
-            time.sleep(self.cfg.grasp_settle_s)
+            if self.cfg.grasp_mode == "stepped":
+                steps_mm_str = ", ".join(f"{w*1000:.0f}" for w in self.cfg.step_widths_m)
+                print(
+                    f"[4/8] Stepped inside-out grasp [{steps_mm_str}] mm "
+                    f"(probe={self.cfg.probe_force_n:.1f} N, hold={self.cfg.hold_force_n:.1f} N)..."
+                )
+                v_post_expand = stepped_inside_grasp(
+                    self.cell,
+                    step_widths_m=self.cfg.step_widths_m,
+                    extra_step_m=self.cfg.extra_step_m,
+                    max_tight_width_m=self.cfg.max_tight_width_m,
+                    probe_force_n=self.cfg.probe_force_n,
+                    hold_force_n=self.cfg.hold_force_n,
+                    stall_lag_m=self.cfg.stall_lag_m,
+                    wrench_threshold_n=self.cfg.grasp_wrench_threshold_n,
+                    settle_s=self.cfg.grasp_settle_s,
+                    verbose=True,
+                    air_test=(self.cfg.air_test_offset_m > 0.0),
+                )
+            else:
+                print(
+                    f"[4/8] Expanding closed -> open by {self.cfg.expand_step_m*1000:.1f} mm steps up to "
+                    f"{self.cfg.max_expand_width_m*1000:.1f} mm until {self.cfg.grasp_force_n:.1f} N resistance..."
+                )
+                v_post_expand = expand_until_force(
+                    self.cell,
+                    insert_width_m=self.cfg.insert_width_m,
+                    max_width_m=self.cfg.max_expand_width_m,
+                    step_m=self.cfg.expand_step_m,
+                    force_n=self.cfg.grasp_force_n,
+                    stall_lag_m=self.cfg.stall_lag_m,
+                    tol_frac=self.cfg.grasp_tol_frac,
+                    settle_s=min(self.cfg.grasp_settle_s, 0.10),
+                    verbose=True,
+                    air_test=(self.cfg.air_test_offset_m > 0.0),
+                )
 
-            v_post_expand = self._verify_inside_grasp(grip_res)
             print(
                 f"      Post-expand check: grasped={v_post_expand['grasped']}, "
                 f"width={v_post_expand['q_grip']*1000:.2f} mm, "
@@ -520,7 +603,7 @@ class InsideGearPolicy:
             self.cell.move_l(plan.above_pick, speed=self.cfg.speed_approach_m_s)
             self._snapshot("post_lift")
 
-            v_post_lift = self._verify_inside_grasp()
+            v_post_lift = self._verify_post_lift_stepped(v_post_expand)
             print(
                 f"      Post-lift check:   grasped={v_post_lift['grasped']}, "
                 f"width={v_post_lift['q_grip']*1000:.2f} mm"
@@ -649,6 +732,48 @@ def _parse_interactive_pose(prompt: str) -> list[float] | None:
     return [float(tok) for tok in raw.replace(",", " ").split()]
 
 
+def _resolve_cal_entry(
+    cal_all: dict[str, Any],
+    host: str,
+    robot: str,
+) -> tuple[str | None, dict[str, Any]]:
+    """Looks up calibration for robot@host, falling back to a lone entry when mocking/testing."""
+    exact = calibration_key(host, robot)
+    if exact in cal_all:
+        return exact, cal_all[exact]
+    if len(cal_all) == 1:
+        only_key = next(iter(cal_all))
+        print(f"[cal] Key {exact!r} not found; using sole calibration entry {only_key!r}.")
+        return only_key, cal_all[only_key]
+    return None, {}
+
+
+def _resolve_from_cal_poses(
+    cal_entry: dict[str, Any],
+    pick_arg: list[float] | None,
+    place_arg: list[float] | None,
+    full_pose: bool = False,
+) -> tuple[list[float], list[float]]:
+    """Fills missing --pick / --place from sample_pick_pose / sample_place_pose in calibration."""
+    if pick_arg is None:
+        raw_pick = cal_entry.get("sample_pick_pose")
+        if not raw_pick or len(raw_pick) < 3:
+            raise ValueError(
+                "Calibration file has no 'sample_pick_pose'. "
+                "Record it with `discover_frame.py --freedrive` (key 'g') or pass --pick."
+            )
+        pick_arg = list(raw_pick[:7] if full_pose and len(raw_pick) >= 7 else raw_pick[:3])
+    if place_arg is None:
+        raw_place = cal_entry.get("sample_place_pose")
+        if not raw_place or len(raw_place) < 3:
+            raise ValueError(
+                "Calibration file has no 'sample_place_pose'. "
+                "Record it with `discover_frame.py --freedrive` (key 'd') or pass --place."
+            )
+        place_arg = list(raw_place[:7] if full_pose and len(raw_place) >= 7 else raw_place[:3])
+    return pick_arg, place_arg
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         description="Inside-out gear pick-and-place PoC policy for UR12e + Robotiq 2F-140 over cell-api."
@@ -672,24 +797,64 @@ def build_parser() -> argparse.ArgumentParser:
         nargs="+",
         help="Deposit pose in base frame: x y z [yaw_deg] or x y z qx qy qz qw (metres)",
     )
+    p.add_argument(
+        "--from-cal",
+        action="store_true",
+        help="Read sample_pick_pose and sample_place_pose from --cal-file (.robot_calibration.json)",
+    )
+    p.add_argument(
+        "--from-cal-full-pose",
+        action="store_true",
+        help="With --from-cal, keep full 7D recorded quaternions instead of calibrated top_down_quat_xyzw",
+    )
     p.add_argument("--interactive", action="store_true", help="Loop prompting for pick & place coordinates")
 
     # Gripper & force tuning
+    p.add_argument(
+        "--grasp-mode",
+        choices=("force", "stepped"),
+        default=None,
+        help="Inside-out grasp strategy: 'force' (closed->open until 80 N, default) or 'stepped' (20/22/24/26 mm)",
+    )
     p.add_argument("--insert-width", type=float, default=0.0, help="Contracted width m (default: 0.0)")
     p.add_argument(
         "--max-expand-width",
         type=float,
-        default=0.140,
-        help="Max outward expansion width m (default: 0.140 = size-agnostic until resistance)",
+        default=None,
+        help="Force-mode max outward expansion width m (default: saved in JSON or 0.140)",
     )
-    p.add_argument("--grasp-force", type=float, default=20.0, help="Outward grip force N (default: 20)")
+    p.add_argument(
+        "--expand-step-mm",
+        type=float,
+        default=None,
+        help="Force-mode outward step increment in mm (default: saved in JSON or 4.0)",
+    )
+    p.add_argument(
+        "--grasp-force",
+        type=float,
+        default=None,
+        help="Force-mode outward grip force N (default: saved in JSON or 80.0)",
+    )
+    p.add_argument(
+        "--grasp-steps-mm",
+        type=float,
+        nargs="+",
+        default=None,
+        help="Stepped-mode outward widths in mm (default: saved in JSON or 20 22 24 26)",
+    )
+    p.add_argument("--grasp-extra-step-mm", type=float, default=None, help="Tighten extra step mm on contact (default: 2.0)")
+    p.add_argument("--grasp-max-tight-mm", type=float, default=None, help="Hard max width cap mm (default: max(steps)+extra)")
+    p.add_argument("--probe-force", type=float, default=None, help="Stepped-mode probing force N (default: 10)")
+    p.add_argument("--hold-force", type=float, default=None, help="Stepped-mode tighten/hold force N (default: 25)")
+    p.add_argument("--stall-lag-mm", type=float, default=None, help="Stepped-mode lag threshold mm (default: 0.8)")
+    p.add_argument("--grasp-wrench-n", type=float, default=None, help="Stepped-mode wrist |dF| trigger N (default: 1.5; 0=off)")
     p.add_argument("--touchdown-force", type=float, default=5.0, help="Bottom-out |dFz| threshold N (default: 5)")
     p.add_argument("--touchdown-step-mm", type=float, default=1.5, help="Stepped touchdown increment mm (default: 1.5)")
     p.add_argument(
         "--touchdown-search-mm",
         type=float,
-        default=8.0,
-        help="Max search travel below nominal place Z in mm (default: 8.0)",
+        default=20.0,
+        help="Max search travel below nominal place Z in mm (default: 20.0, clamped by calibrated surface_z)",
     )
     p.add_argument(
         "--continuous-force-stop",
@@ -731,19 +896,97 @@ def main(argv: list[str] | None = None) -> int:
     if args.mock and not args.dry_run:
         print("Error: --mock can only be used together with --dry-run.", file=sys.stderr)
         return 2
-    if not args.interactive and (args.pick is None or args.place is None):
-        print("Error: specify both --pick and --place, or use --interactive.", file=sys.stderr)
+    if not args.interactive and not args.from_cal and (args.pick is None or args.place is None):
+        print("Error: specify both --pick and --place, use --from-cal, or use --interactive.", file=sys.stderr)
         return 2
 
     cell = _OfflineMockCell() if args.mock else connect_cell(host=args.host, token=args.token, port=args.port)
     caps = cell.capabilities()
     cal_all = load_calibration(args.cal_file)
-    cal_entry = cal_all.get(calibration_key(args.host, caps.get("robot", "unknown")), {})
+    cal_key_used, cal_entry = _resolve_cal_entry(cal_all, args.host, caps.get("robot", "unknown"))
+    if cal_key_used:
+        print(f"[cal] Loaded calibration {cal_key_used!r} from {args.cal_file}")
+
+    pick_coords = args.pick
+    place_coords = args.place
+    if args.from_cal:
+        try:
+            pick_coords, place_coords = _resolve_from_cal_poses(
+                cal_entry,
+                pick_coords,
+                place_coords,
+                full_pose=args.from_cal_full_pose,
+            )
+        except ValueError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 2
+
+    grasp_mode = args.grasp_mode or str(cal_entry.get("gripper_grasp_mode", "force"))
+    max_expand_width_m = (
+        float(args.max_expand_width)
+        if args.max_expand_width is not None
+        else float(cal_entry.get("gripper_max_expand_width_m", 0.140))
+    )
+    expand_step_m = (
+        args.expand_step_mm / 1000.0
+        if args.expand_step_mm is not None
+        else float(cal_entry.get("gripper_expand_step_m", 0.004))
+    )
+    grasp_force_n = (
+        float(args.grasp_force)
+        if args.grasp_force is not None
+        else float(cal_entry.get("gripper_expand_force_n", 80.0))
+    )
+    step_widths_m = (
+        tuple(w / 1000.0 for w in args.grasp_steps_mm)
+        if args.grasp_steps_mm is not None
+        else tuple(float(w) for w in cal_entry.get("gripper_step_widths_m", (0.020, 0.022, 0.024, 0.026)))
+    )
+    extra_step_m = (
+        args.grasp_extra_step_mm / 1000.0
+        if args.grasp_extra_step_mm is not None
+        else float(cal_entry.get("gripper_extra_step_m", 0.002))
+    )
+    max_tight_width_m = (
+        args.grasp_max_tight_mm / 1000.0
+        if args.grasp_max_tight_mm is not None
+        else float(cal_entry.get("gripper_max_tight_width_m", max(step_widths_m) + extra_step_m))
+    )
+    probe_force_n = (
+        float(args.probe_force)
+        if args.probe_force is not None
+        else float(cal_entry.get("gripper_probe_force_n", 10.0))
+    )
+    hold_force_n = (
+        float(args.hold_force)
+        if args.hold_force is not None
+        else float(cal_entry.get("gripper_hold_force_n", 25.0))
+    )
+    stall_lag_m = (
+        args.stall_lag_mm / 1000.0
+        if args.stall_lag_mm is not None
+        else float(cal_entry.get("gripper_stall_lag_m", 0.0008))
+    )
+    raw_wrench_n = (
+        float(args.grasp_wrench_n)
+        if args.grasp_wrench_n is not None
+        else float(cal_entry.get("gripper_wrench_threshold_n", 1.5))
+    )
+    grasp_wrench_threshold_n = raw_wrench_n if raw_wrench_n > 0.0 else None
 
     cfg = PolicyConfig(
+        grasp_mode=grasp_mode,
         insert_width_m=args.insert_width,
-        max_expand_width_m=args.max_expand_width,
-        grasp_force_n=args.grasp_force,
+        max_expand_width_m=max_expand_width_m,
+        expand_step_m=expand_step_m,
+        grasp_force_n=grasp_force_n,
+        step_widths_m=step_widths_m,
+        extra_step_m=extra_step_m,
+        max_tight_width_m=max_tight_width_m,
+        probe_force_n=probe_force_n,
+        hold_force_n=hold_force_n,
+        stall_lag_m=stall_lag_m,
+        grasp_wrench_threshold_n=grasp_wrench_threshold_n,
         approach_clearance_m=args.approach_clearance,
         transit_z_m=args.transit_z,
         speed_transit_m_s=args.speed_transit,
@@ -785,7 +1028,7 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"ERROR: {exc}", file=sys.stderr)
         return 0
 
-    res = policy.execute_cycle(args.pick, args.place, dry_run=args.dry_run)
+    res = policy.execute_cycle(pick_coords, place_coords, dry_run=args.dry_run)
     return 0 if res["status"] in ("success", "dry_run") else 1
 
 
