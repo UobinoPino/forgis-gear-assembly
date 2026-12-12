@@ -182,6 +182,7 @@ def main() -> None:
                 "d_mm": None if math.isnan(p.d) else round(p.d, 1),
                 "views": p.views,
                 "spread_mm": round(p.spread, 1),
+                "base_mm": p.base,
                 "conf": round(p.conf, 3),
                 "role": p.role,
                 "note": p.note,

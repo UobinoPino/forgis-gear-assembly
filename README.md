@@ -233,6 +233,13 @@ python scripts/locate_world.py data/captures/bench_1      # photos -> data/world
   `models/gears_ortho_v2.pt`, which `locate_world.py` uses by default.
 - `locate_world.py` drops a part whose axis is off the table, or that fewer than a quarter of the photos that saw
   its place found (a glint, the table's edge).
+- A close look before acting (`forgis_team.closeup`, `scripts/closeup.py`, nothing moves yet): `closeup_pose` puts
+  cam2 ~31 cm above the table with the part just in front of the closed fingers (they sit on the optical axis),
+  2.7 px/mm, slant ~0.25; `refine` fits the part's outline (tooth tips, rims) as its top and foot discs with their
+  parallax. On the goto_ring hover photo (camera 24 cm up, 61 % of the black ring's rim seen) the fit's rms is
+  0.15 mm and its centre is 0.6 mm from the survey's; on the survey photos that see a part from near, a part's
+  centre repeats within ~1 mm. Its diameters read 2-3 mm small (a lit rim looks like table): the kit comes from
+  the detector's. Planets on a carrier of their colour, and pegs, are not apart by colour: not refined yet.
 
 - `locate_world.py` prints every part: type, colour, kit, `x`, `y` (its axis) and `z_top` (its top) in metres in the
   base frame, its diameter, in how many photos it was seen and how far apart those were; then each carrier's centre,
@@ -255,8 +262,8 @@ src/forgis_team/parts.py    the parts detector's boxes -> parts in mm, kit size,
 src/forgis_team/ortho.py    a cam2 photo rectified onto the table: the orthophoto, 1 px per mm, base frame
 src/forgis_team/world.py    orthophotos' boxes -> parts in the base frame: axis, top, colour, kit; photos merged
 scripts/                    hello_cell, check_cell, fetch_examples; synth_topdown, synth_ortho, train_yolo,
-                            locate_parts, locate_world, capture_images, survey_images, prelabel, gripper_mask,
-                            measure_table
+                            locate_parts, locate_world, closeup, capture_images, survey_images, prelabel,
+                            gripper_mask, measure_table
 datasets/                   datasets kept in git (images, labels)
 models/                     the trained weights the team uses (gears_ortho_v2.pt), in git
 runs/                       training runs and weights (ignored by git)
