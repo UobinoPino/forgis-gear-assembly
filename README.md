@@ -256,6 +256,12 @@ python scripts/locate_world.py data/captures/bench_1      # photos -> data/world
   black gripper is 39 % of the frame, so the white table is saturated in 98-99 % of its pixels, from 31 cm as from
   38 cm. Light colours come out pale; every part is still read as its colour. The teams' gateway cannot change it:
   it takes the cell's profile on the Jetson (`~/cell/cells/UR12e_1/cell.yaml`, cam2's settings) and a cell restart.
+  **Changed on 2026-12-12 at 23:08 (agreed with the organisers):** cam2's settings are now `<<: *lucid`,
+  `GainAuto: "Off"`, `Gain: 0.0` (auto exposure kept, capped at 48 ms); cam1 untouched. The table went from
+  98-99 % saturated to a median of 184 (28 % at 255, the hot spot), the yellow and green parts came back full
+  coloured. The original is `~/cell/cells/UR12e_1/cell.yaml.bak-20261212-gearfitters` on the Jetson: copy it back
+  and `systemctl --user restart cell` to undo. Photos taken before that look different (data/captures/bench_1,
+  bench_2_low): a model fine-tuned on them should see new-exposure photos too.
 - Fine-tuning on real photos: `datasets/real_ortho_v2` (the evening's 50-photo survey, consensus labels) and
   `datasets/gears_ortho_v2/data_finetune.yaml` (the synthetic images plus the real ones listed ten times, validated
   on bench_1's `real_ortho_v1`): `python scripts/train_yolo.py --data datasets/gears_ortho_v2/data_finetune.yaml
