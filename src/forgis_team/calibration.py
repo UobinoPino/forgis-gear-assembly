@@ -1,0 +1,152 @@
+"""The cell's calibration in use: a pixel of the wrist camera to a point in the robot's base frame, and where to send
+the tool so that the fingers' tip is at a point.
+
+    from forgis_team.calibration import Calibration
+
+    cal = Calibration.load()                        # calibration/cam2/*.json, calibration/tool/fingertip.json
+    state = cell.state()                            # as near the photo as possible, the arm still
+    image = cell.image_array("cam2")
+    x = cal.pixel_to_base(u, v, state["tcp_pose"], z=0.016, width=image.shape[1])   # the pixel's point at height z
+    cell.move_l(cal.tcp_for_tip(x + [0, 0, 0.02], state["tcp_pose"][3:]))           # the tip 2 cm above it
+
+A pixel is only a direction: pixel_to_base needs the height z (base frame, m) of the surface the pixel shows.
+Poses are the cell's: [x, y, z, qx, qy, qz, qw], metres, base frame. The files come from scripts/calibrate_camera.py,
+hand_eye.py and calibrate_fingertip.py (see the README); they hold for this cell's camera and fingers as mounted.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+
+from forgis_team.config import DATA, ROOT
+
+
+def quat_to_matrix(q) -> np.ndarray:
+    x, y, z, w = np.asarray(q, float) / np.linalg.norm(q)
+    return np.array(
+        [
+            [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+            [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+            [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)],
+        ]
+    )
+
+
+def pose_to_matrix(pose) -> np.ndarray:
+    T = np.eye(4)
+    T[:3, :3], T[:3, 3] = quat_to_matrix(pose[3:]), pose[:3]
+    return T
+
+
+def find(relative: str) -> Path:
+    """The shared file (calibration/, in git) or else the one just computed (data/calib/)."""
+    for folder in (ROOT / "calibration", DATA / "calib"):
+        if (folder / relative).exists():
+            return folder / relative
+    raise FileNotFoundError(f"no calibration/{relative} (nor data/calib/{relative}): see the README's calibration")
+
+
+@dataclass(frozen=True)
+class Calibration:
+    K: np.ndarray  # the fisheye model's matrix, for images `width` wide
+    D: np.ndarray  # its 4 distortion coefficients
+    width: int
+    tcp_T_camera: np.ndarray  # 4x4: the camera in the tool frame
+    base_T_board: np.ndarray  # 4x4: the board, as located last (locate_board.py, else hand_eye.py)
+    tip: np.ndarray | None  # the closed fingers' tip in the tool frame (m); None before calibrate_fingertip.py
+
+    @classmethod
+    def load(cls, camera: str = "cam2") -> Calibration:
+        intrinsics = json.loads(find(f"{camera}/intrinsics.json").read_text())
+        hand_eye = json.loads(find(f"{camera}/hand_eye.json").read_text())
+        try:
+            tip = np.array(json.loads(find("tool/fingertip.json").read_text())["tcp_T_tip_xyz"])
+        except FileNotFoundError:
+            tip = None
+        return cls(
+            K=np.array(intrinsics["fisheye"]["K"]),
+            D=np.array(intrinsics["fisheye"]["dist"]),
+            width=int(intrinsics["image_size"][0]),
+            tcp_T_camera=np.array(hand_eye["tcp_T_camera"]),
+            base_T_board=np.array(json.loads(board.read_text())["base_T_board"])
+            if (board := DATA / "calib" / camera / "board.json").exists()  # the board located since (locate_board.py)
+            else np.array(hand_eye["base_T_board"]),
+            tip=tip,
+        )
+
+    def pixel_to_ray(self, u: float, v: float, width: int | None = None) -> np.ndarray:
+        """The pixel's direction in the camera frame, [x, y, 1]. width: the image's, when it isn't the calibration's
+        (the cell's cameras also give half-size, binned images: the same view)."""
+        import cv2
+
+        scale = self.width / (width or self.width)
+        p = np.array([[[(u + 0.5) * scale - 0.5, (v + 0.5) * scale - 0.5]]], np.float64)
+        x, y = cv2.fisheye.undistortPoints(p, self.K, self.D)[0, 0]
+        return np.array([x, y, 1.0])
+
+    def pixel_to_base(self, u: float, v: float, tcp_pose, z: float, width: int | None = None) -> np.ndarray:
+        """The point of the horizontal plane at height z (base frame, m) that the pixel shows, with the tool at
+        tcp_pose when the image was taken."""
+        base_T_camera = pose_to_matrix(tcp_pose) @ self.tcp_T_camera
+        origin, ray = base_T_camera[:3, 3], base_T_camera[:3, :3] @ self.pixel_to_ray(u, v, width)
+        if abs(ray[2]) < 1e-9 or (z - origin[2]) / ray[2] <= 0:
+            raise ValueError("the pixel doesn't look at that height (a ray level with the plane, or away from it)")
+        return origin + (z - origin[2]) / ray[2] * ray
+
+    def camera_to_base(self, point, tcp_pose) -> np.ndarray:
+        """A point in the camera frame (m: from a depth, a PnP, ...) in the base frame."""
+        return (pose_to_matrix(tcp_pose) @ self.tcp_T_camera @ np.append(np.asarray(point, float), 1.0))[:3]
+
+    def tip_in_base(self, tcp_pose) -> np.ndarray:
+        """Where the closed fingers' tip is with the tool at tcp_pose."""
+        return np.asarray(tcp_pose[:3], float) + quat_to_matrix(tcp_pose[3:]) @ self._tip()
+
+    def tcp_for_tip(self, point, quat) -> list[float]:
+        """The pose to send (move_l) for the fingers' tip at point (base frame), the tool turned as quat."""
+        position = np.asarray(point, float) - quat_to_matrix(quat) @ self._tip()
+        return [*position.tolist(), *(float(v) for v in quat)]
+
+    def _tip(self) -> np.ndarray:
+        if self.tip is None:
+            raise FileNotFoundError("no tool/fingertip.json yet: run scripts/calibrate_fingertip.py")
+        return self.tip
+
+
+@dataclass(frozen=True)
+class FixedCamera:
+    """A camera fixed in the cell (scripts/fixed_camera.py): FixedCamera.load("cam1").pixel_to_base(u, v, z)."""
+
+    K: np.ndarray
+    D: np.ndarray
+    fisheye: bool
+    width: int
+    base_T_camera: np.ndarray
+
+    @classmethod
+    def load(cls, camera: str = "cam1") -> FixedCamera:
+        intrinsics = json.loads(find(f"{camera}/intrinsics.json").read_text())
+        model = intrinsics.get("best", "fisheye")
+        return cls(
+            K=np.array(intrinsics[model]["K"]),
+            D=np.array(intrinsics[model]["dist"]),
+            fisheye=model == "fisheye",
+            width=int(intrinsics["image_size"][0]),
+            base_T_camera=np.array(json.loads(find(f"{camera}/extrinsics.json").read_text())["base_T_camera"]),
+        )
+
+    def pixel_to_base(self, u: float, v: float, z: float, width: int | None = None) -> np.ndarray:
+        """The point of the horizontal plane at height z (base frame, m) that the pixel shows."""
+        import cv2
+
+        scale = self.width / (width or self.width)
+        p = np.array([[[(u + 0.5) * scale - 0.5, (v + 0.5) * scale - 0.5]]], np.float64)
+        undistort = cv2.fisheye.undistortPoints if self.fisheye else cv2.undistortPoints
+        x, y = undistort(p, self.K, self.D)[0, 0]
+        origin, ray = self.base_T_camera[:3, 3], self.base_T_camera[:3, :3] @ np.array([x, y, 1.0])
+        if abs(ray[2]) < 1e-9 or (z - origin[2]) / ray[2] <= 0:
+            raise ValueError("the pixel doesn't look at that height")
+        return origin + (z - origin[2]) / ray[2] * ray

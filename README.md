@@ -105,6 +105,15 @@ finish; `--help` for the board's size). Result in `data/calib/cam2/intrinsics.js
 itself to ~40 poses around where you place it (try `--auto --dry-run` first: it prints the poses and moves nothing).
 Then `python scripts/hand_eye.py --camera cam2` gives where the camera is in the tool frame, from the same photos
 (`data/calib/cam2/hand_eye.json`); it moves nothing.
+Last, `python scripts/calibrate_fingertip.py --workspace -0.02 0.47 0.06 0.10 0.68 0.15` gives where the closed
+fingers' tip is in the tool frame (`data/calib/tool/fingertip.json`): the arm touches the board ~20 times with
+different tilts, feeling the contact with its force sensor. The board must not have moved since `hand_eye.py`.
+The results the team shares are in `calibration/` (copy `data/calib/tool/fingertip.json` to `calibration/tool/`).
+`python scripts/check_calibration.py` checks the whole chain on the board (moves nothing; `--point` then sends the
+fingers' tip 10 mm above a board corner, to look at). In your code, `forgis_team.calibration.Calibration.load()`
+gives `pixel_to_base(u, v, tcp_pose, z)` and `tcp_for_tip(point, quat)`: see the module's first lines.
+A camera fixed in the cell (cam1): `python scripts/fixed_camera.py --help` (its lens with `calibrate_camera.py
+--camera cam1`, then where it is from photo pairs with the wrist camera); in code, `FixedCamera.load("cam1")`.
 
 `hello_cell.py` must print 6 joints and `mode: ready`. If the mode is another one, `check_cell.py` says what to do.
 
