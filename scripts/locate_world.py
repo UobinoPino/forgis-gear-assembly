@@ -8,6 +8,12 @@ Each photo is rectified onto the table, the detector runs on it, and every box b
 frame with its colour, diameter and kit (forgis_team.world); the photos' parts are then merged. Writes
 data/world/<folder>/: each orthophoto with its boxes and the parts' axes (*_world.jpg), and parts.json: the merged
 parts (x, y, z_top in metres, base frame; d in mm), the carriers' turn and pegs.
+
+    python scripts/locate_world.py data/captures/bench_1 --labels datasets/real_ortho_v1
+
+--labels also writes the orthophotos as a YOLO dataset (all in val), each labelled with the merged parts drawn back
+into it (their kit's size, the parallax of the photo): what all the photos agree on, a real test set for a model
+trained on synthetic images. Look at the *_labels.jpg before trusting it.
 """
 
 from __future__ import annotations
@@ -59,6 +65,53 @@ def draw(view, seen):
     return img
 
 
+def write_labels(dest: Path, files, orthos, parts, carriers, check: Path) -> int:
+    """The orthophotos with the merged parts drawn back in as YOLO boxes: what all the photos agree on."""
+    from forgis_team.kit import KITS, PEG_D
+    from forgis_team.parts import CLASSES
+    from forgis_team.world import silhouette_box
+
+    for d in ("images/val", "labels/val"):
+        (dest / d).mkdir(parents=True, exist_ok=True)
+    shapes = []  # cls, x, y, radius, z_bottom, z_top (m)
+    for p in parts:
+        kit = KITS.get(p.kit_size) if p.kit_size else None
+        if p.cls == "peg" or kit is None:
+            continue
+        top = {"carrier": kit.plate_top, "ring": 16.0, "gear": 16.0}[p.cls]
+        shapes.append((p.cls, p.x, p.y, kit.diameter(p.cls) / 2000, p.base / 1000, (p.base + top) / 1000))
+    for c in carriers:
+        for (px, py), planet in zip(c.pegs if c.pegs is not None else [], c.planets):
+            if planet is None:
+                shapes.append(("peg", px / 1000, py / 1000, PEG_D / 2000, c.kit.plate_top / 1000, c.kit.peg_top / 1000))
+    total = 0
+    for f, view in zip(files, orthos):
+        H, W = view.image.shape[:2]
+        lines, vis = [], view.image.copy()
+        for cls, x, y, r, zb, zt in shapes:
+            u0, v0, u1, v1 = silhouette_box(view, x, y, r, zb, zt)
+            a0, b0, a1, b1 = max(u0, 0.0), max(v0, 0.0), min(u1, W), min(v1, H)
+            if a1 <= a0 or b1 <= b0:
+                continue
+            inside = (a1 - a0) * (b1 - b0) / ((u1 - u0) * (v1 - v0))
+            seen = view.valid[int(b0) : int(np.ceil(b1)), int(a0) : int(np.ceil(a1))].mean()
+            if inside < 0.4 or seen < 0.3:
+                continue
+            lines.append(
+                f"{CLASSES.index(cls)} {(a0 + a1) / 2 / W:.6f} {(b0 + b1) / 2 / H:.6f} {(a1 - a0) / W:.6f} {(b1 - b0) / H:.6f}"
+            )
+            cv2.rectangle(vis, (round(a0), round(b0)), (round(a1), round(b1)), COLOURS[cls], 2)
+        cv2.imwrite(str(dest / "images" / "val" / f"{f.stem}.jpg"), view.image, [cv2.IMWRITE_JPEG_QUALITY, 92])
+        (dest / "labels" / "val" / f"{f.stem}.txt").write_text("\n".join(lines) + "\n", newline="\n")
+        cv2.imwrite(str(check / f"{f.stem}_labels.jpg"), vis)
+        total += len(lines)
+    (dest / "data.yaml").write_text(
+        "train: images/val\nval: images/val\nnames:\n" + "".join(f"  {i}: {c}\n" for i, c in enumerate(CLASSES)),
+        newline="\n",
+    )
+    return total
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("photos", nargs="+", help="photos or folders of them, each with its .json (tool pose)")
@@ -67,6 +120,7 @@ def main() -> None:
     ap.add_argument("--conf", type=float, default=0.35)
     ap.add_argument("--out", type=Path, default=None, help="default data/world/<the first folder's name>")
     ap.add_argument("--measure", action="store_true", help="print the rings' and carriers' diameters by colour")
+    ap.add_argument("--labels", type=Path, default=None, help="write the orthophotos + consensus labels there")
     args = ap.parse_args()
     weights = args.weights or next(
         (w for w in (ROOT / "runs" / n / "weights" / "best.pt" for n in ("gears_ortho_v2", "gears_v1")) if w.exists()),
@@ -83,11 +137,12 @@ def main() -> None:
     print(f"{len(files)} photos, weights {weights.relative_to(ROOT) if weights.is_relative_to(ROOT) else weights}")
 
     loc = Locator(weights, imgsz=args.imgsz, conf=args.conf)
-    views = []
+    views, orthos = [], []
     for f in files:
         image, pose, width = load_photo(f)
         view, seen = loc.look(image, pose, width)
         views.append(seen)
+        orthos.append(view)
         cv2.imwrite(str(out / f"{f.stem}_world.jpg"), draw(view, seen))
     parts, carriers = loc.merge(views)
 
@@ -143,6 +198,10 @@ def main() -> None:
     }
     (out / "parts.json").write_text(json.dumps(record, indent=1))
     print(f"\n{out / 'parts.json'}; the orthophotos with their boxes: {out}/*_world.jpg")
+
+    if args.labels:
+        n = write_labels(args.labels, files, orthos, parts, carriers, out)
+        print(f"\n{args.labels}: {len(files)} orthophotos, {n} boxes; drawn in {out}/*_labels.jpg")
 
     if args.measure:
         print("\ndiameters by colour (every whole sighting, mm): median, spread, count")

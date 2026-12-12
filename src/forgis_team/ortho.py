@@ -42,7 +42,7 @@ class View:
     window: tuple[float, float, float, float]  # x0, x1, y0, y1 (m, base frame)
     ppm: float  # px per mm
     camera: np.ndarray  # the camera's position (base frame, m)
-    table_z: float  # the table's height under the window's centre (m)
+    table_z: float  # the table's height under the camera (m): the parallax goes by the camera's height above it
     z_map: float  # the height above the table the photo was mapped at (m)
 
     def to_base(self, u, v):
@@ -136,7 +136,8 @@ class Ortho:
         out = cv2.remap(image, mx, my, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=(GREY,) * 3)
         valid = self.seen(mx, my, (wi, hi), gripper_width)
         out[~valid] = GREY
-        return View(out, valid, self.window, self.ppm, cam, self.table_z, self.z_map)
+        table_z = float((self.d - self.n[0] * cam[0] - self.n[1] * cam[1]) / self.n[2])
+        return View(out, valid, self.window, self.ppm, cam, table_z, self.z_map)
 
     def seen(self, mx, my, image_size, gripper_width: float | None = None) -> np.ndarray:
         """What the camera saw of the window (maps from maps()): in its view and not behind the gripper."""

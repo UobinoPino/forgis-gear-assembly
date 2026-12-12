@@ -1,0 +1,8 @@
+train: images/train
+val: ../real_ortho_v1/images/val
+test: images/test
+names:
+  0: carrier
+  1: ring
+  2: gear
+  3: peg

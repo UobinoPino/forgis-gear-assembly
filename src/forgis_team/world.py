@@ -63,6 +63,22 @@ def solve_box(view: View, box, z_bottom: float, z_top: float):
     return cx + qx, cy + qy, rx, ry
 
 
+def silhouette_box(view: View, x: float, y: float, radius: float, z_bottom: float, z_top: float):
+    """solve_box's inverse: the box (u0, v0, u1, v1, orthophoto px) of an upright cylinder of this radius whose axis
+    is at x, y (base frame, m), from z_bottom to z_top (m above the table)."""
+    cx, cy, _ = view.camera
+    H = view.camera[2] - view.table_z
+    xs, ys = [], []
+    for z in (z_bottom, z_top):
+        m = (H - view.z_map) / (H - z)
+        px, py, r = cx + m * (x - cx), cy + m * (y - cy), m * radius
+        xs += [px - r, px + r]
+        ys += [py - r, py + r]
+    u0, v0 = view.to_pixel(min(xs), max(ys))
+    u1, v1 = view.to_pixel(max(xs), min(ys))
+    return float(u0) + 0.5, float(v0) + 0.5, float(u1) + 0.5, float(v1) + 0.5
+
+
 @dataclass
 class Seen:
     """A part in one photo."""
@@ -94,6 +110,7 @@ class WorldPart:
     views: int
     note: str = ""
     role: str = "loose"
+    base: float = 0.0  # mm above the table: 0, or a carrier's plate
     spread: float = math.nan  # mm: how far the views' positions are from the merged one (weighted rms)
     seen: list = field(default_factory=list, repr=False)
 
@@ -150,7 +167,8 @@ class Locator:
 
     def merge(self, views) -> tuple[list[WorldPart], list[Carrier]]:
         """All the photos' parts (look()'s results, or their Seen lists) as one list: a part a cluster of sightings of
-        the same type closer than a third of its size; then the kits, the carriers and what sits on them."""
+        the same type closer than 4 cm (carriers, rings), 1.5 cm (gears) or 1 cm (pegs) to its best one; then the
+        kits, the carriers and what sits on them."""
         sightings = []
         for v in views:
             sightings += v[1] if isinstance(v, tuple) else v
@@ -212,6 +230,7 @@ class Locator:
             max(s.conf for s in c),
             len(c),
             note,
+            base=base,
             spread=spread,
             seen=c,
         )

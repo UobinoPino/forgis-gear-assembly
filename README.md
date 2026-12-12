@@ -216,9 +216,14 @@ python scripts/gripper_mask.py data/captures/bench_1 data/captures/first_look   
 python scripts/measure_table.py data/captures/bench_1                           # once: calibration/table.json
 python scripts/synth_ortho.py --preview 6                 # a look at the synthetic orthophotos
 python scripts/synth_ortho.py                             # datasets/gears_ortho_v2 (~25 min on a laptop)
-python scripts/train_yolo.py --data datasets/gears_ortho_v2/data.yaml --imgsz 1216 --device 0 --epochs 100 --name gears_ortho_v2
+python scripts/train_yolo.py --data datasets/gears_ortho_v2/data_realval.yaml --imgsz 1216 --device 0 --epochs 80 --name gears_ortho_v2
 python scripts/locate_world.py data/captures/bench_1      # photos -> data/world/bench_1/parts.json
 ```
+
+- `data_realval.yaml` trains on the synthetic images and validates on `datasets/real_ortho_v1`: 28 real orthophotos
+  of the bench labelled by what all of them agree on (`locate_world.py --labels`: the merged parts drawn back into
+  each photo), so the best weights are picked on real images. gears_v1 scores mAP50 0.86 (mAP50-95 0.62) there; its
+  weak point is recall (pegs 0.61, carriers 0.78). `data.yaml` validates on the synthetic val split instead.
 
 - `locate_world.py` prints every part: type, colour, kit, `x`, `y` (its axis) and `z_top` (its top) in metres in the
   base frame, its diameter, in how many photos it was seen and how far apart those were; then each carrier's centre,
