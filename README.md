@@ -101,7 +101,10 @@ python scripts/check_cell.py --save # also saves one image per camera in data/ch
 
 Camera intrinsics (focal length, centre, distortion), with a calibration board on the table and someone at the
 emergency stop: `python scripts/calibrate_camera.py --camera cam2 --freedrive` (Enter for each of ~20 photos, `q` to
-finish; `--help` for the board's size). Result in `data/calib/cam2/intrinsics.json`.
+finish; `--help` for the board's size). Result in `data/calib/cam2/intrinsics.json`. With `--auto` the arm moves by
+itself to ~40 poses around where you place it (try `--auto --dry-run` first: it prints the poses and moves nothing).
+Then `python scripts/hand_eye.py --camera cam2` gives where the camera is in the tool frame, from the same photos
+(`data/calib/cam2/hand_eye.json`); it moves nothing.
 
 `hello_cell.py` must print 6 joints and `mode: ready`. If the mode is another one, `check_cell.py` says what to do.
 
