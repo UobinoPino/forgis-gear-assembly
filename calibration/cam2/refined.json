@@ -1,0 +1,97 @@
+{
+ "from": "calibration/cam2/hand_eye.json and intrinsics.json, refined by scripts/selfcal_hand_eye.py",
+ "photos": [
+  "data\\captures\\bench_1\\cam2_20261212_163319_lift.jpg",
+  "data\\captures\\bench_1\\cam2_20261212_163623_000.jpg",
+  "data\\captures\\bench_1\\cam2_20261212_163630_001.jpg",
+  "data\\captures\\bench_1\\cam2_20261212_163637_002.jpg",
+  "data\\captures\\bench_1\\cam2_20261212_163643_003.jpg",
+  "data\\captures\\bench_1\\cam2_20261212_163647_004.jpg",
+  "data\\captures\\bench_1\\cam2_20261212_163654_005.jpg",
+  "data\\captures\\bench_1\\cam2_20261212_163700_006.jpg",
+  "data\\captures\\bench_1\\cam2_20261212_163704_007.jpg",
+  "data\\captures\\bench_1\\cam2_20261212_163712_008.jpg",
+  "data\\captures\\bench_1\\cam2_20261212_163720_009.jpg",
+  "data\\captures\\bench_1\\cam2_20261212_163724_010.jpg",
+  "data\\captures\\bench_1\\cam2_20261212_163731_011.jpg",
+  "data\\captures\\bench_1\\cam2_20261212_163736_012.jpg",
+  "data\\captures\\bench_1\\cam2_20261212_163741_013.jpg",
+  "data\\captures\\bench_1\\cam2_20261212_163748_014.jpg",
+  "data\\captures\\bench_1\\cam2_20261212_163753_015.jpg",
+  "data\\captures\\bench_1\\cam2_20261212_163757_016.jpg",
+  "data\\captures\\bench_1\\cam2_20261212_163805_017.jpg",
+  "data\\captures\\bench_1\\cam2_20261212_163814_018.jpg",
+  "data\\captures\\bench_1\\cam2_20261212_163818_019.jpg",
+  "data\\captures\\bench_1\\cam2_20261212_163825_020.jpg",
+  "data\\captures\\bench_1\\cam2_20261212_163831_021.jpg",
+  "data\\captures\\bench_1\\cam2_20261212_163835_022.jpg",
+  "data\\captures\\bench_1\\cam2_20261212_163843_023.jpg",
+  "data\\captures\\bench_1\\cam2_20261212_163848_024.jpg",
+  "data\\captures\\bench_1\\cam2_20261212_163853_025.jpg",
+  "data\\captures\\bench_1\\cam2_20261212_163900_026.jpg"
+ ],
+ "tcp_T_camera": [
+  [
+   0.9999741672337948,
+   -0.005614117911609604,
+   -0.004488490297751655,
+   0.0001849688382380368
+  ],
+  [
+   0.006432836401763901,
+   0.9775966706438733,
+   0.21038861224372865,
+   -0.05472758687615301
+  ],
+  [
+   0.00320678669490314,
+   -0.21041205104767263,
+   0.9776075313197033,
+   -0.16403823891301075
+  ],
+  [
+   0.0,
+   0.0,
+   0.0,
+   1.0
+  ]
+ ],
+ "turn_deg": [
+  -0.22781974886140968,
+  0.21015991442260215,
+  0.023045404042998378
+ ],
+ "shift_mm": [
+  0.4182730957567478,
+  -0.4705642121256094,
+  -6.422028418537154
+ ],
+ "spread_mm": [
+  1.4610803973006228,
+  0.9912786780827911
+ ],
+ "time": "2026-12-12 21:43",
+ "K": [
+  [
+   850.2531779708443,
+   0.0,
+   1029.19005427216
+  ],
+  [
+   0.0,
+   850.5667275380289,
+   758.7928755166338
+  ],
+  [
+   0.0,
+   0.0,
+   1.0
+  ]
+ ],
+ "D": [
+  -0.014297311940989406,
+  0.025339893628849103,
+  -0.03468579543888516,
+  0.014040358441081417
+ ]
+}

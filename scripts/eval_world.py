@@ -7,7 +7,8 @@ for its part's axis, forgis_team.world) on synthetic orthophotos whose ground tr
 Each image's ground truth (gt/<split>/<name>.json) has the camera and every part's axis in the base frame; the
 detections are solved as on the robot (Locator.place) and matched to the labelled parts of the same type, nearest
 first, within 25 mm (gears, pegs: 15). Prints, by type: how many were found, the axis's error (median, 90th
-percentile, worst) and the diameter's; and the boxes that match nothing.
+percentile, worst), the same for the parts seen whole (the sightings a merged position is made of: locate_world
+uses only those when it has any), the diameter's error; and the boxes that match nothing.
 """
 
 from __future__ import annotations
@@ -74,24 +75,32 @@ def main() -> None:
                 continue
             used.add(seen.index(best))
             errs[cls].append(
-                (math.hypot(best.x - x, best.y - y) * 1000, best.d - d if not math.isnan(best.d) else math.nan)
+                (
+                    math.hypot(best.x - x, best.y - y) * 1000,
+                    best.d - d if not math.isnan(best.d) else math.nan,
+                    best.whole,
+                )
             )
         for k, s in enumerate(seen):
             if k not in used:
                 extra[s.cls] += 1
     print(f"{len(files)} images ({args.split}), {args.weights.name}")
     print(
-        f"{'part':8s} {'found':>11s}  {'axis error mm: median':>21s} {'p90':>5s} {'worst':>6s}   {'diameter mm: median':>19s} {'p90 |.|':>7s}  {'extra boxes':>11s}"
+        f"{'part':8s} {'found':>11s}  {'axis error mm: median':>21s} {'p90':>5s} {'worst':>6s}   "
+        f"{'seen whole: n':>13s} {'median':>6s} {'p90':>5s}   {'diameter mm: median':>19s} {'p90 |.|':>7s}  {'extra':>5s}"
     )
     for cls, e in errs.items():
         n = len(e) + missed[cls]
         if not n:
             continue
         a = np.array([v[0] for v in e])
+        aw = np.array([v[0] for v in e if v[2]])  # the sightings a merged position is made of
         d = np.array([v[1] for v in e if not math.isnan(v[1])])
         print(
             f"{cls:8s} {len(e):5d}/{n:<5d}  {np.median(a):21.2f} {np.percentile(a, 90):5.2f} {a.max():6.2f}   "
-            f"{np.median(d) if len(d) else math.nan:+19.2f} {np.percentile(np.abs(d), 90) if len(d) else math.nan:7.2f}  {extra[cls]:11d}"
+            f"{len(aw):13d} {np.median(aw):6.2f} {np.percentile(aw, 90):5.2f}   "
+            f"{np.median(d) if len(d) else math.nan:+19.2f} {np.percentile(np.abs(d), 90) if len(d) else math.nan:7.2f}"
+            f"  {extra[cls]:5d}"
         )
 
 

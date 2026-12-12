@@ -233,8 +233,21 @@ python scripts/locate_world.py data/captures/bench_1      # photos -> data/world
   `models/gears_ortho_v2.pt`, which `locate_world.py` uses by default.
 - `python scripts/eval_world.py` measures the whole chain in millimetres on the synthetic test split (300 images,
   one photo each, ground truth known). gears_ortho_v2: found 98.7-100 % of the parts; axis error median 0.22 mm
-  (gears), 0.40 (rings), 0.45 (pegs), 0.60 (carriers), 90th percentile under 1.6 mm, a few outliers up to 14 mm;
-  diameters within ±1.6 mm (p90). On the robot the calibration adds its own error on top (see below).
+  (gears), 0.40 (rings), 0.45 (pegs), 0.57 (carriers); for the parts seen whole (what a merged position is made
+  of) the 90th percentile is 0.67 mm (gears), 0.75 (rings), 0.95 (pegs), 1.06 (carriers). Partly hidden or cut
+  parts are worse (p90 2-3 mm: the box is a guess there), and so are the gears whose carrier the photo does not show
+  (taken as on the table, up to 14 mm off). Merging photos fixes both: on synthetic layouts seen from 6 poses each
+  (`synth_ortho.py --multiview 40 --views 6 --out data/synth_multiview`) the merged parts are 0.18 mm off (median),
+  0.46 mm (p90). On the robot the calibration adds its own error on top (next point).
+- cam2's calibration refined on the bench (`scripts/selfcal_hand_eye.py data/captures/bench_1 --intrinsics --write`,
+  `forgis_team.selfcal`): parts that stood still must come out at the same place in every photo; the camera's turn
+  and shift on the tool and the lens's focal, centre and distortion are changed a little to make them. On synthetic
+  layouts it finds a known error put into the calibration (0.3 deg, 1.5 mm, 0.4 % focal, 3 px) back exactly. On the
+  bench, fitted on half the photos, the other half's spread goes from 1.5 to 1.0 mm rms (p90 2.1 to 1.3); both
+  halves find the same change (focal +1.7 %, the camera 6 mm further back along its axis, 0.2 deg). The result is
+  `calibration/cam2/refined.json`, which `Calibration.load()` uses (delete it to go back to the board's). With it a
+  part's spread across the bench photos is 0.60 mm (median; 1.15 before), the diameters stay within 1 % of the
+  kits'. What it cannot see is a shift of everything alike: the fingertip check on the robot says that.
 - `locate_world.py` drops a part whose axis is off the table, or that fewer than a quarter of the photos that saw
   its place found (a glint, the table's edge).
 - A close look before acting (`forgis_team.closeup`, `scripts/closeup.py`, nothing moves yet): `closeup_pose` puts
@@ -274,8 +287,8 @@ src/forgis_team/parts.py    the parts detector's boxes -> parts in mm, kit size,
 src/forgis_team/ortho.py    a cam2 photo rectified onto the table: the orthophoto, 1 px per mm, base frame
 src/forgis_team/world.py    orthophotos' boxes -> parts in the base frame: axis, top, colour, kit; photos merged
 scripts/                    hello_cell, check_cell, fetch_examples; synth_topdown, synth_ortho, train_yolo,
-                            locate_parts, locate_world, closeup, capture_images, survey_images, prelabel,
-                            gripper_mask, measure_table
+                            locate_parts, locate_world, eval_world, closeup, closeup_try, selfcal_hand_eye,
+                            capture_images, survey_images, prelabel, gripper_mask, measure_table
 datasets/                   datasets kept in git (images, labels)
 models/                     the trained weights the team uses (gears_ortho_v2.pt), in git
 runs/                       training runs and weights (ignored by git)

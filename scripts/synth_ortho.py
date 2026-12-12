@@ -423,11 +423,13 @@ class Camera:
         return cv2.imdecode(jpg, cv2.IMREAD_COLOR)
 
 
-def make_image(rng, sprites, sheet, camera: Camera):
+def make_image(rng, sprites, sheet, camera: Camera, pieces=None):
+    """One orthophoto of a layout (a new one, or `pieces`: the same parts seen again from another pose)."""
     ortho = camera.ortho
     W, H = ortho.size
     size_mm = (W / ortho.ppm, H / ortho.ppm)
-    pieces = sample_layout(rng, size_mm)
+    if pieces is None:
+        pieces = sample_layout(rng, size_mm)
     for _ in range(20):  # a view that shows a fair share of the table, not mostly gripper and room
         tcp = sample_camera(rng, pieces, ortho)
         _, o, cam_h = camera.where(tcp)
@@ -626,6 +628,36 @@ def write_split(out, split, n, seed, cache, workers):
                 print(f"  {split}: {done}/{n}", flush=True)
 
 
+def _make_layout(job):
+    out, layout, views, seed = job
+    rng = np.random.default_rng([seed, layout])
+    camera = _WORKER["camera"]
+    W, H = camera.ortho.size
+    pieces = sample_layout(rng, (W / camera.ortho.ppm, H / camera.ortho.ppm))
+    for v in range(views):
+        jpg, lines, gt = make_image(rng, _WORKER["sprites"], _WORKER["sheet"], camera, pieces=pieces)
+        gt["layout"] = layout
+        name = f"test_{layout:04d}_{v:02d}"
+        (out / "images" / "test" / f"{name}.jpg").write_bytes(jpg.tobytes())
+        (out / "labels" / "test" / f"{name}.txt").write_text("\n".join(lines) + ("\n" if lines else ""), newline="\n")
+        (out / "gt" / "test" / f"{name}.json").write_text(json.dumps(gt))
+    return views
+
+
+def write_multiview(out, layouts, views, seed, cache, workers):
+    """Layouts each seen from several poses (the same parts, the photos as in a survey): scripts/eval_world.py
+    --multiview merges each layout's photos and measures the merged parts."""
+    from concurrent.futures import ProcessPoolExecutor
+
+    for d in ("images", "labels", "gt"):
+        (out / d / "test").mkdir(parents=True, exist_ok=True)
+    with ProcessPoolExecutor(workers, initializer=_init_worker, initargs=(str(cache),)) as ex:
+        done = 0
+        for k in ex.map(_make_layout, [(out, i, views, seed) for i in range(layouts)]):
+            done += k
+            print(f"  {done}/{layouts * views}", flush=True)
+
+
 def preview(out, n, seed, cache):
     import time
 
@@ -676,11 +708,21 @@ def main():
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--preview", type=int, default=0, help="only write preview.jpg with this many samples")
     ap.add_argument("--workers", type=int, default=6)
+    ap.add_argument(
+        "--multiview",
+        type=int,
+        default=0,
+        help="instead: this many layouts, each photographed from --views poses (to test merging photos), in --out",
+    )
+    ap.add_argument("--views", type=int, default=6)
     args = ap.parse_args()
     cache = DATA / "sprites"
     load_sprites(cache)  # renders the sprites once, if needed, before the workers start
     if args.preview:
         preview(args.out, args.preview, args.seed + 99, cache)
+        return
+    if args.multiview:
+        write_multiview(args.out, args.multiview, args.views, args.seed + 7, cache, args.workers)
         return
     for k, (split, n) in enumerate((("train", args.train), ("val", args.val), ("test", args.test))):
         write_split(args.out, split, n, args.seed * 10 + k, cache, args.workers)

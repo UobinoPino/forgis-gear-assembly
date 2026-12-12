@@ -95,6 +95,7 @@ class Seen:
     whole: bool = True  # not cut by the orthophoto's border nor by the grey
     tan: float = 0.0  # tan of the view angle at the part: its parallax
     weight: float = 0.0
+    view: View | None = field(default=None, repr=False, compare=False)  # the orthophoto it was seen in
 
 
 @dataclass
@@ -129,16 +130,19 @@ class Locator:
         seen = []
         for p in found:
             box = (p.u - p.w / 2, p.v - p.h / 2, p.u + p.w / 2, p.v + p.h / 2)
-            s = Seen(p.cls, p.conf, box)
-            u0, v0, u1, v1 = (round(float(b)) for b in box)
-            inside = view.valid[max(v0, 0) : max(v1, 0), max(u0, 0) : max(u1, 0)]
-            s.whole = not p.cut and inside.size > 0 and inside.mean() > 0.9
+            s = Seen(p.cls, p.conf, box, view=view)
+            s.whole = not p.cut and whole_in(view, box)
             s.colour, s.colour_share = colour_of(view, box)
             seen.append(s)
-        # heights: carriers first (on the table); a gear inside a carrier sits on its plate, a ring on it if centred
+        # heights: carriers first (on the table); a gear sits on a carrier's plate only on one of its pegs or in its
+        # middle (the sun), a ring only centred on it; anything else lies on the table
         carriers = [s for s in seen if s.cls == "carrier"]
         for s in carriers:
             self._solve(view, s, 0.0, PLATE_TOP)
+            if not math.isnan(s.d):  # its kit's plate (6 or 7 mm), when its size says which kit it is
+                kit, off = nearest_kit("carrier", s.d)
+                if abs(off) < 5:
+                    self._solve(view, s, 0.0, kit.plate_top)
         for s in seen:
             if s.cls == "carrier":
                 continue
@@ -147,13 +151,17 @@ class Locator:
                 continue
             top = GEAR_THICKNESS if s.cls == "gear" else RING_H
             self._solve(view, s, 0.0, top)
+            # where it would be if it sat on a plate (the table's guess is off by the plate's height times the slant)
+            xp, yp, _, _ = solve_box(view, s.box, PLATE_TOP / 1000, (PLATE_TOP + top) / 1000)
             for c in carriers:
-                r = math.hypot(s.x - c.x, s.y - c.y) * 1000
-                cr = (c.d / 2) if not math.isnan(c.d) else 70.0
-                if (s.cls == "gear" and r < cr - 5) or (s.cls == "ring" and r < 15):
-                    s.base = PLATE_TOP
+                if on_carrier(s.cls, xp, yp, c.x, c.y, c.d, tol=10.0):
                     self._solve(view, s, PLATE_TOP, PLATE_TOP + top)
                     break
+        for r in seen:  # a carrier under its ring: the ring hides its rim, and is on the same axis
+            if r.cls == "ring" and r.base > 0:
+                c = min(carriers, key=lambda c: math.hypot(c.x - r.x, c.y - r.y), default=None)
+                if c is not None and math.hypot(c.x - r.x, c.y - r.y) < 0.015:
+                    c.x, c.y = r.x, r.y
         for s in seen:
             s.tan = float(view.view_tan(s.x, s.y))
             s.weight = s.conf * (1.0 if s.whole else 0.3) / (1 + s.tan**2)
@@ -191,6 +199,19 @@ class Locator:
             else:
                 clusters.append([s])
         parts = [self._one(c) for c in clusters]
+        if any(s.view is not None for s in sightings):  # the heights again, from the merged carriers: every sighting
+            self._resolve(parts, clusters)  # solved with its kit's plate, a gear on a carrier only at a peg or centre
+            parts = [self._one(c) for c in clusters]
+        for r in parts:  # a carrier under its ring: on the ring's axis (the ring hides its rim)
+            if r.cls == "ring" and r.base > 0:
+                c = min(
+                    (p for p in parts if p.cls == "carrier"),
+                    key=lambda c: math.hypot(c.x - r.x, c.y - r.y),
+                    default=None,
+                )
+                if c is not None and math.hypot(c.x - r.x, c.y - r.y) < 0.015:
+                    c.x, c.y = r.x, r.y
+                    c.note = (c.note + "; " if c.note else "") + "under its ring: placed by it"
         self.dropped = []
         if orthos:
             x0, x1, y0, y1 = self.ortho.window
@@ -219,10 +240,43 @@ class Locator:
                     p.kit_size = k
         return parts, self._carriers(parts)
 
+    def _resolve(self, parts: list[WorldPart], clusters: list[list[Seen]]) -> None:
+        def kit_of_carrier(p: WorldPart) -> Kit:
+            if p.kit_size in KITS:
+                return KITS[p.kit_size]
+            return nearest_kit("carrier", p.d)[0] if not math.isnan(p.d) else KITS[140]
+
+        cars = [(p, kit_of_carrier(p)) for p in parts if p.cls == "carrier"]
+        for p, c in zip(parts, clusters):
+            if p.cls == "carrier":
+                bottom, top = 0.0, kit_of_carrier(p).plate_top
+            elif p.cls == "peg":
+                kit = min(cars, key=lambda ck: math.hypot(ck[0].x - p.x, ck[0].y - p.y))[1] if cars else KITS[140]
+                bottom, top = kit.plate_top, kit.peg_top
+            else:
+                h = GEAR_THICKNESS if p.cls == "gear" else RING_H
+                bottom = 0.0
+                use = [s for s in c if s.view is not None and s.whole] or [s for s in c if s.view is not None]
+                for cp, kit in cars:  # where it would be on this carrier's plate, from every photo
+                    pl = kit.plate_top / 1000
+                    xy = np.array([solve_box(s.view, s.box, pl, pl + h / 1000)[:2] for s in use])
+                    w = np.array([s.weight for s in use])
+                    px, py = np.average(xy, axis=0, weights=w) if len(xy) else (p.x, p.y)
+                    if on_carrier(p.cls, px, py, cp.x, cp.y, kit.carrier_d, tol=8.0):
+                        bottom = kit.plate_top
+                        break
+                top = bottom + h
+            for s in c:
+                if s.view is not None:
+                    self._solve(s.view, s, bottom, top)
+                    s.tan = float(s.view.view_tan(s.x, s.y))
+                    s.weight = s.conf * (1.0 if s.whole else 0.3) / (1 + s.tan**2)
+
     def _one(self, c: list[Seen]) -> WorldPart:
-        w = np.array([s.weight for s in c])
-        x = float(np.average([s.x for s in c], weights=w))
-        y = float(np.average([s.y for s in c], weights=w))
+        use = [s for s in c if s.whole] or c  # the position from the photos that saw the part whole, if any did
+        w = np.array([s.weight for s in use])
+        x = float(np.average([s.x for s in use], weights=w))
+        y = float(np.average([s.y for s in use], weights=w))
         ds = [(s.d, s.weight) for s in c if not math.isnan(s.d)]
         d = float(weighted_median(*zip(*ds))) if ds else math.nan
         votes: dict[str, float] = {}
@@ -239,7 +293,7 @@ class Locator:
             base, height = 0.0, kit.peg_top if kit else PEG_TOP
         n, dd = self.ortho.n, self.ortho.d
         table_z = (dd - n[0] * x - n[1] * y) / n[2]
-        spread = math.sqrt(np.average([(s.x - x) ** 2 + (s.y - y) ** 2 for s in c], weights=w)) * 1000
+        spread = math.sqrt(np.average([(s.x - x) ** 2 + (s.y - y) ** 2 for s in use], weights=w)) * 1000
         return WorldPart(
             c[0].cls,
             x,
@@ -276,6 +330,35 @@ class Locator:
         for p, q in zip(parts, as_parts):
             p.role = q.role
         return out
+
+
+def whole_in(view: View, box, margin: float = 3.0) -> bool:
+    """The part all in the photo: its box clear of the orthophoto's border, and its outline (the box's inscribed
+    ellipse, a margin wider) seen everywhere: no grey on it (a box guessed over grey says little about its place)."""
+    h, w = view.valid.shape
+    u0, v0, u1, v1 = (float(b) for b in box)
+    if u0 < margin or v0 < margin or u1 > w - margin or v1 > h - margin:
+        return False
+    a, b = (u1 - u0) / 2 + margin, (v1 - v0) / 2 + margin
+    cu, cv = (u0 + u1) / 2, (v0 + v1) / 2
+    X0, X1 = max(int(cu - a), 0), min(math.ceil(cu + a) + 1, w)
+    Y0, Y1 = max(int(cv - b), 0), min(math.ceil(cv + b) + 1, h)
+    yy, xx = np.mgrid[Y0:Y1, X0:X1]
+    inside = ((xx + 0.5 - cu) / a) ** 2 + ((yy + 0.5 - cv) / b) ** 2 <= 1
+    return bool(view.valid[Y0:Y1, X0:X1][inside].mean() >= 0.995)
+
+
+def on_carrier(cls: str, x: float, y: float, cx: float, cy: float, carrier_d_mm: float, tol: float) -> bool:
+    """A gear on a carrier: on one of its pegs (on the pegs' circle) or in its middle (the sun); a ring: centred on it.
+    tol (mm): how far off it may be found."""
+    r = math.hypot(x - cx, y - cy) * 1000
+    if cls == "ring":
+        return r < 15
+    if cls != "gear":
+        return False
+    kit = nearest_kit("carrier", carrier_d_mm)[0] if not math.isnan(carrier_d_mm) else None
+    peg_r = [kit.peg_r] if kit else [k.peg_r for k in KITS.values()]
+    return r < tol or min(abs(r - pr) for pr in peg_r) < tol
 
 
 def sees(view: View, x: float, y: float) -> bool:
