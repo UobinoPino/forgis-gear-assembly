@@ -32,7 +32,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--data", type=Path, default=ROOT / "datasets" / "gears_ortho_v2")
     ap.add_argument("--split", default="test")
-    ap.add_argument("--weights", type=Path, default=ROOT / "models" / "gears_ortho_v2.pt")
+    ap.add_argument("--weights", type=Path, default=ROOT / "models" / "gears_ortho_v3.pt")
     ap.add_argument("--imgsz", type=int, default=1216)
     ap.add_argument("--conf", type=float, default=0.35)
     args = ap.parse_args()

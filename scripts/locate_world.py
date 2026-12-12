@@ -124,8 +124,8 @@ def main() -> None:
     ap.add_argument("--measure", action="store_true", help="print the rings' and carriers' diameters by colour")
     ap.add_argument("--labels", type=Path, default=None, help="write the orthophotos + consensus labels there")
     args = ap.parse_args()
-    candidates = (  # a training of your own first, then the team's model in git, then the first one
-        ROOT / "runs" / "gears_ortho_v2" / "weights" / "best.pt",
+    candidates = (  # the team's models in git, newest first; then the first one
+        ROOT / "models" / "gears_ortho_v3.pt",
         ROOT / "models" / "gears_ortho_v2.pt",
         ROOT / "runs" / "gears_v1" / "weights" / "best.pt",
     )

@@ -308,7 +308,7 @@ scripts/                    hello_cell, check_cell, fetch_examples; synth_topdow
                             locate_parts, locate_world, eval_world, closeup, closeup_try, selfcal_hand_eye,
                             capture_images, survey_images, prelabel, gripper_mask, measure_table
 datasets/                   datasets kept in git (images, labels)
-models/                     the trained weights the team uses (gears_ortho_v2.pt), in git
+models/                     the trained weights the team uses (gears_ortho_v3.pt, v2), in git
 runs/                       training runs and weights (ignored by git)
 tests/                      offline checks of the setup
 examples/cell_api/          official examples, downloaded (ignored by git)
