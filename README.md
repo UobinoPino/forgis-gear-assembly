@@ -123,6 +123,42 @@ gcloud storage cp -r gs://<bucket>/<cell>/<episode> data/episodes/
 
 `cell.record_status()["uploads"]` prints the bucket and the path. `data/` is ignored by git.
 
+## 7. GPU on NVIDIA Brev (training only)
+
+The team's GPU credits live in a Brev organisation. The GPU instance is for training only: it cannot reach the cell,
+which is on the event Wi-Fi.
+
+Everyone, once:
+
+1. Open the invite link the team captain shared and create your Brev account.
+2. Install the Brev CLI. On Windows, use WSL (Ubuntu); on macOS, `brew install brevdev/homebrew-brev/brev` instead of
+   the first line below.
+
+```bash
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/brevdev/brev-cli/main/bin/install-latest.sh)"
+brev --version
+brev login          # if no browser opens (WSL), copy the link into your browser
+brev ls             # the team's instances (empty until one is created)
+```
+
+If you are in more than one Brev organisation, pick the team's one: `brev org set <organisation>`.
+
+Once the captain has created an instance and shared it with you (Compute → instance → **Share SSH Access**; for
+Jupyter, **HTTP Ports** → Share):
+
+```bash
+brev shell <instance>                          # a terminal on the GPU machine
+brev open <instance>                           # VS Code on it (needs the Remote - SSH extension)
+brev port-forward <instance> --port 8888:8888  # Jupyter at http://localhost:8888
+```
+
+Rules for the shared instance:
+
+- Everyone with access sees all its files: no cell token on it. Clone this repository with a GitHub token limited to
+  this repository only.
+- One folder or branch per person, so nobody overwrites anyone else's work.
+- It uses credits while running: stop it when nobody is training.
+
 ## Layout
 
 ```
