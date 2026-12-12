@@ -81,6 +81,7 @@ def main() -> None:
                 print(f"  dropped: the arm moved {moved_mm(before, after):.1f} mm during the photo")
                 continue
             stamp = time.strftime("%Y%m%d_%H%M%S")
+            saved = 0
             for cam, jpeg in shots.items():
                 t = thumb(jpeg)
                 if t is None:
@@ -103,7 +104,9 @@ def main() -> None:
                 }
                 (folder / f"{name}.json").write_text(json.dumps(meta, indent=1, default=str))
                 print(f"  {name}.jpg")
-            kept += 1
+                saved += 1
+            if saved:  # at least one camera saw something new
+                kept += 1
     except KeyboardInterrupt:
         pass
     print(f"{kept} kept in {folder}")
