@@ -50,6 +50,12 @@ def find(relative: str) -> Path:
     raise FileNotFoundError(f"no calibration/{relative} (nor data/calib/{relative}): see the README's calibration")
 
 
+def observe_pose() -> list[float]:
+    """The team's fixed observation pose [x, y, z, qx, qy, qz, qw] (scripts/observe_pose.py --save): send the arm
+    there before a photo, and use it as that photo's tcp_pose."""
+    return json.loads(find("observe_pose.json").read_text())["tcp_pose"]
+
+
 @dataclass(frozen=True)
 class Calibration:
     K: np.ndarray  # the fisheye model's matrix, for images `width` wide

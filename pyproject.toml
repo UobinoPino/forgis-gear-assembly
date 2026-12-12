@@ -14,6 +14,9 @@ dependencies = [
 [project.optional-dependencies]
 # read the recorded episodes (MCAP) without ROS
 episodes = ["mcap", "mcap-ros2-support"]
+# find the parts with SAM 3 (scripts/localization, try_pipeline.py --sam3); torch and torchvision for a CPU:
+# pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+sam3 = ["torch", "torchvision", "transformers", "pillow"]
 dev = ["pytest>=8", "ruff"]
 
 [build-system]

@@ -115,6 +115,19 @@ gives `pixel_to_base(u, v, tcp_pose, z)` and `tcp_for_tip(point, quat)`: see the
 A camera fixed in the cell (cam1): `python scripts/fixed_camera.py --help` (its lens with `calibrate_camera.py
 --camera cam1`, then where it is from photo pairs with the wrist camera); in code, `FixedCamera.load("cam1")`.
 
+From a photo to the robot: `python scripts/observe_pose.py --go` sends the arm to the team's observation pose
+(`calibration/observe_pose.json`; `--save --freedrive` to choose another), `python scripts/capture_frame.py` saves a
+photo WITH the robot's pose, and `python scripts/try_pipeline.py --z 0.016 --sam3` does the whole chain: photo, the
+parts found by SAM 3 (`scripts/localization/localization.py`; without `--sam3`, by colour), their place in the base
+frame, the fingers' tip sent 5 cm above the one you choose. `--z` is the height of the part's top face in the base
+frame (the table is at about 0.004 m). SAM 3 needs, once:
+
+```bash
+pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+pip install transformers pillow
+hf auth login        # a Hugging Face token, after accepting the licence on the facebook/sam3 page
+```
+
 `hello_cell.py` must print 6 joints and `mode: ready`. If the mode is another one, `check_cell.py` says what to do.
 
 Before moving the arm (`examples/cell_api/first_steps.py`) someone must always stand at the emergency stop.
