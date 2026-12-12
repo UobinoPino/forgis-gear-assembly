@@ -99,6 +99,10 @@ python scripts/check_cell.py        # checks robot, gripper, cameras, recording,
 python scripts/check_cell.py --save # also saves one image per camera in data/check/
 ```
 
+Camera intrinsics (focal length, centre, distortion), with a calibration board on the table and someone at the
+emergency stop: `python scripts/calibrate_camera.py --camera cam2 --freedrive` (Enter for each of ~20 photos, `q` to
+finish; `--help` for the board's size). Result in `data/calib/cam2/intrinsics.json`.
+
 `hello_cell.py` must print 6 joints and `mode: ready`. If the mode is another one, `check_cell.py` says what to do.
 
 Before moving the arm (`examples/cell_api/first_steps.py`) someone must always stand at the emergency stop.
