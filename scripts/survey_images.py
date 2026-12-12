@@ -30,6 +30,8 @@ from forgis_team import DATA, CellConfig
 def plan(start: list[float], args) -> list[dict]:
     """The poses, a layer per height, each layer a snake over the shifts so that the moves stay short."""
     p0, r0 = np.asarray(start[:3], float), Rotation.from_quat(start[3:7])
+    if args.centre:  # the shifts from a point over the bench, not from where the arm starts
+        p0 = np.array([args.centre[0], args.centre[1], p0[2]])
     q0 = r0.as_quat()
     heights = sorted(args.heights, key=lambda z: abs(z - p0[2]))  # the nearest layer first
     poses, k = [], 0
@@ -53,14 +55,36 @@ def check(item: dict, start: list[float], args) -> str | None:
     p, r = np.asarray(pose[:3]), Rotation.from_quat(pose[3:])
     if p[2] < args.min_z:
         return f"z {p[2]:.3f} below --min-z"
-    if np.linalg.norm(p - start[:3]) > args.max_travel:
-        return "farther than --max-travel from the start"
+    origin = np.array([*args.centre, p[2]]) if args.centre else np.asarray(start[:3])
+    if np.linalg.norm(p - origin) > args.max_travel:
+        return "farther than --max-travel from the start (or --centre)"
     if r.apply([0, 0, 1])[2] > -0.8:
         return "the tool not pointing down"
     turn = math.degrees((r * Rotation.from_quat(start[3:7]).inv()).magnitude())
     if turn > abs(item["yaw"]) + abs(item["tilt"]) + 1.0:  # never a turn other than the one asked for
         return f"a {turn:.0f} degree turn from the start"
     return None
+
+
+def coverage(poses) -> None:
+    """How many of the photos see each 2 cm square of the bench (forgis_team.ortho: in view, not behind the gripper)."""
+    from forgis_team.ortho import Ortho
+
+    base = Ortho.load()
+    coarse = Ortho(base.cal, base.window, 0.05, base.z_map, base.grippers)
+    w, h = base.cal.width, round(base.cal.width * 3 / 4)
+    count = np.zeros(coarse.size[::-1], int)
+    for item in poses:
+        mx, my, _ = coarse.maps(item["pose"], (w, h))
+        count += coarse.seen(mx, my, (w, h))
+    x0, x1, y0, y1 = base.window
+    print(f"the table (window x {x0}..{x1}, y {y0}..{y1}) seen by how many photos, rows far to near:")
+    for row in count[::3]:
+        print(
+            "  "
+            + "".join(" " if c == 0 else "." if c < 3 else ":" if c < 6 else "+" if c < 10 else "#" for c in row[::2])
+        )
+    print("  ( blank 0, . 1-2, : 3-5, + 6-9, # 10+ )")
 
 
 def main() -> None:
@@ -71,6 +95,9 @@ def main() -> None:
     ap.add_argument("--dy", type=float, nargs="+", default=[-0.12, -0.05, 0.02], help="shifts from the start (m)")
     ap.add_argument("--yaws", type=float, nargs="+", default=[0.0, 30.0, -30.0], help="turns about the vertical")
     ap.add_argument("--tilts", type=float, nargs="+", default=[0.0, 10.0, -10.0], help="about the tool's x (deg)")
+    ap.add_argument(
+        "--centre", type=float, nargs=2, help="x y (m): shift from this point over the bench, not the start"
+    )
     ap.add_argument("--min-z", type=float, default=0.12, help="the TCP never below this z, base frame (m)")
     ap.add_argument("--max-travel", type=float, default=0.30, help="no pose farther than this from the start (m)")
     ap.add_argument("--speed", type=float, default=0.05, help="TCP speed (m/s)")
@@ -86,7 +113,9 @@ def main() -> None:
     cell = cfg.connect()
     state = cell.state()
     if state.get("mode") != "ready" or state.get("moving"):
-        raise SystemExit(f"the robot is {state.get('mode')!r}, moving {state.get('moving')}: not starting")
+        if not args.dry_run:
+            raise SystemExit(f"the robot is {state.get('mode')!r}, moving {state.get('moving')}: not starting")
+        print(f"(the robot is {state.get('mode')!r}: it could not start now; planning only)")
     start = [float(v) for v in state["tcp_pose"]]
     if Rotation.from_quat(start[3:7]).apply([0, 0, 1])[2] > -0.8:
         raise SystemExit("the tool must point down at the start")
@@ -106,6 +135,7 @@ def main() -> None:
             f"  {n:2d} x {item['pose'][0]:+.3f} y {item['pose'][1]:.3f} z {item['pose'][2]:.3f}"
             f"  yaw {item['yaw']:+4.0f}  tilt {item['tilt']:+4.0f}"
         )
+    coverage(poses)
     if args.dry_run:
         return
     if not args.yes and input("Someone at the emergency stop? Type yes to start: ").strip().lower() != "yes":
@@ -114,6 +144,10 @@ def main() -> None:
     folder.mkdir(parents=True, exist_ok=True)
     kept = 0
     try:
+        if poses and start[2] < poses[0]["pose"][2]:  # lower than the first pose: straight up first, then across
+            cell.move_l(
+                [start[0], start[1], poses[0]["pose"][2], *start[3:7]], speed=args.speed, acceleration=args.acceleration
+            )
         for n, item in enumerate(poses):
             try:
                 cell.move_l(item["pose"], speed=args.speed, acceleration=args.acceleration)
