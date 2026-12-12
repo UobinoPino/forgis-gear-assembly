@@ -1,7 +1,7 @@
 """How far the parts found are from where they are, in millimetres: the whole chain (detector, then each box solved
 for its part's axis, forgis_team.world) on synthetic orthophotos whose ground truth is known.
 
-    python scripts/eval_world.py                                   # datasets/gears_ortho_v2 test split, models/gears_ortho_v2.pt
+    python scripts/eval_world.py                                   # datasets/gears_ortho_v2 test split, models/gears_ortho_v4.pt
     python scripts/eval_world.py --split val --weights runs/gears_ortho_v2/weights/best.pt
 
 Each image's ground truth (gt/<split>/<name>.json) has the camera and every part's axis in the base frame; the
@@ -32,7 +32,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--data", type=Path, default=ROOT / "datasets" / "gears_ortho_v2")
     ap.add_argument("--split", default="test")
-    ap.add_argument("--weights", type=Path, default=ROOT / "models" / "gears_ortho_v3.pt")
+    ap.add_argument("--weights", type=Path, default=ROOT / "models" / "gears_ortho_v4.pt")
     ap.add_argument("--imgsz", type=int, default=1216)
     ap.add_argument("--conf", type=float, default=0.35)
     args = ap.parse_args()

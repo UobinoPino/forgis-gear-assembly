@@ -269,7 +269,11 @@ python scripts/locate_world.py data/captures/bench_1      # photos -> data/world
   on bench_1's `real_ortho_v1`): `python scripts/train_yolo.py --data datasets/gears_ortho_v2/data_finetune.yaml
   --model models/gears_ortho_v2.pt --imgsz 1216 --device 0 --epochs 40 --name gears_ortho_v3`. With the new
   exposure: `datasets/real_ortho_v3` (layouts A and B, 57 photos) and `real_ortho_v3_val` (layout C, 25),
-  `data_finetune_v4.yaml`, from `models/gears_ortho_v3.pt`, `--name gears_ortho_v4`.
+  `data_finetune_v4.yaml`, from `models/gears_ortho_v3.pt`, `--name gears_ortho_v4`: on layout C mAP50-95 0.938
+  (v3 0.797), a part's spread over its 25 photos 0.40 mm median, 1.00 mm p90 (v3 1.00, 1.93): the default now.
+- Rings and carriers take their kit from their size, gears from their colour: layout C has a green ring of 139 mm
+  (8 whole sightings, 138.6-139.6; the 130 kit's green ring read 131.7 on bench_1), so a ring goes on the carrier
+  of its size, whatever their colours.
 - `locate_world.py` drops a part whose axis is off the table, or that fewer than a quarter of the photos that saw
   its place found (a glint, the table's edge).
 - A close look before acting (`forgis_team.closeup`, `scripts/closeup.py`, nothing moves yet): `closeup_pose` puts
@@ -312,7 +316,7 @@ scripts/                    hello_cell, check_cell, fetch_examples; synth_topdow
                             locate_parts, locate_world, eval_world, closeup, closeup_try, selfcal_hand_eye,
                             capture_images, survey_images, prelabel, gripper_mask, measure_table
 datasets/                   datasets kept in git (images, labels)
-models/                     the trained weights the team uses (gears_ortho_v3.pt, v2), in git
+models/                     the trained weights the team uses (gears_ortho_v4.pt, v3, v2), in git
 runs/                       training runs and weights (ignored by git)
 tests/                      offline checks of the setup
 examples/cell_api/          official examples, downloaded (ignored by git)

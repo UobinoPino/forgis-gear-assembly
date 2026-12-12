@@ -1,0 +1,11 @@
+# real-based images (real_paste_v2 and v1) with the synthetic ones; validated on real_ortho_v3_val
+train:
+  - images/train
+  - ../real_paste_v1/images/train
+  - ../gears_ortho_v2/images/train
+val: ../real_ortho_v3_val/images/val
+names:
+  0: carrier
+  1: ring
+  2: gear
+  3: peg

@@ -271,6 +271,9 @@ def main() -> None:
     ap.add_argument("--out", type=Path, default=ROOT / "datasets" / "real_paste_v1")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--preview", type=int, default=0)
+    ap.add_argument("--remove", type=float, default=0.0, help="the chance of taking each of a photo's own parts away")
+    ap.add_argument("--skip-original", action="store_true", help="only the pasted versions, not the photos themselves")
+    ap.add_argument("--variants-old", type=int, default=None, help="--variants for the old exposure's photos")
     args = ap.parse_args()
     if "bench_3c" in args.new + args.old:
         raise SystemExit("bench_3c is the validation layout: not used here")
@@ -278,33 +281,50 @@ def main() -> None:
     ortho = Ortho.load()
     (args.out / "images" / "train").mkdir(parents=True, exist_ok=True)
     (args.out / "labels" / "train").mkdir(parents=True, exist_ok=True)
-    written, pasted_total, tiles = 0, 0, []
+    written, pasted_total, removed_total, tiles = 0, 0, 0, []
     for group_name, names in (("new", args.new), ("old", args.old)):
         if not names:
             continue
         print(f"{group_name} exposure:")
         scenes = load_scenes(names, ortho)
-        pool = []
+        pool, removable = [], {}
         for sc in scenes:
+            H, W = sc.view.valid.shape
             for g in groups(sc.items):
                 p = cut(sc.view, sc.items, g, sc.name)
                 if p is not None:
                     pool.append(p)
+                    mask = np.zeros((H, W), np.uint8)
+                    for it in g:
+                        mask |= silhouette_mask(sc.view, it, (H, W), (0, 0))
+                    removable.setdefault(sc.name, []).append((g, cv2.dilate(mask, np.ones((9, 9), np.uint8))))
         kinds = {}
         for p in pool:
             kinds[p.members[0][0].cls] = kinds.get(p.members[0][0].cls, 0) + 1
         print(f"  {len(pool)} cut-outs: {kinds}")
+        variants = args.variants if group_name == "new" or args.variants_old is None else args.variants_old
         for sc in scenes:
             H, W = sc.view.valid.shape
-            own = labels(sc.view, sc.items)
-            for k in range(args.variants + 1):
+            for k in range(1 if args.skip_original else 0, variants + 1):
                 image = sc.view.image.copy()
+                gone = []  # some of the photo's own parts taken away (the table filled in): other backgrounds
+                if k > 0 and args.remove > 0:
+                    hole = np.zeros((H, W), np.uint8)
+                    for g, mask in removable.get(sc.name, []):
+                        if rng.random() < args.remove:
+                            gone += g
+                            hole |= mask
+                    if gone:
+                        image = cv2.inpaint(image, hole, 7, cv2.INPAINT_TELEA)
+                        image[~sc.view.valid] = 128
+                own = labels(sc.view, [it for it in sc.items if not any(it is g for g in gone)])
                 boxes = list(own)
                 taken = [b for _, b in own]
                 n = 0
+                removed_total += len(gone)
                 if k > 0:
                     want = int(rng.integers(args.paste[0], args.paste[1] + 1))
-                    for _ in range(60):
+                    for _ in range(40 + 10 * want):
                         if n >= want:
                             break
                         patch = pool[int(rng.integers(len(pool)))]
@@ -328,7 +348,15 @@ def main() -> None:
                     }
                     for it, (a0, b0, a1, b1) in boxes:
                         cv2.rectangle(vis, (round(a0), round(b0)), (round(a1), round(b1)), colours[it.cls], 2)
-                    cv2.putText(vis, f"{name}: {n} pasted", (10, H - 12), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 0, 255), 2)
+                    cv2.putText(
+                        vis,
+                        f"{name}: {len(gone)} removed, {n} pasted",
+                        (10, H - 12),
+                        cv2.FONT_HERSHEY_SIMPLEX,
+                        0.8,
+                        (0, 0, 255),
+                        2,
+                    )
                     tiles.append(vis)
                     continue
                 cv2.imwrite(str(args.out / "images" / "train" / f"{name}.jpg"), image, [cv2.IMWRITE_JPEG_QUALITY, 92])
@@ -351,7 +379,7 @@ def main() -> None:
         + "".join(f"  {i}: {c}\n" for i, c in enumerate(CLASSES)),
         newline="\n",
     )
-    print(f"{written} images, {pasted_total} cut-outs pasted, in {args.out}")
+    print(f"{written} images, {removed_total} parts taken away, {pasted_total} cut-outs pasted, in {args.out}")
 
 
 if __name__ == "__main__":
