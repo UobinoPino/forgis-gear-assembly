@@ -1,0 +1,158 @@
+"""Where the parts are, in the robot's base frame: wrist-camera photos (with their .json) to one list of parts.
+
+    python scripts/locate_world.py data/captures/bench_1                  # every photo there; prints the parts
+    python scripts/locate_world.py data/captures/bench_1 --measure        # the diameters by colour: COLOUR_KIT
+    python scripts/locate_world.py photo1.jpg photo2.jpg --weights runs/gears_v1/weights/best.pt
+
+Each photo is rectified onto the table, the detector runs on it, and every box becomes a part's axis in the base
+frame with its colour, diameter and kit (forgis_team.world); the photos' parts are then merged. Writes
+data/world/<folder>/: each orthophoto with its boxes and the parts' axes (*_world.jpg), and parts.json: the merged
+parts (x, y, z_top in metres, base frame; d in mm), the carriers' turn and pegs.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+from forgis_team.config import DATA, ROOT
+from forgis_team.ortho import load_photo
+from forgis_team.parts import COLOURS
+from forgis_team.world import Locator
+
+
+def photos_in(paths):
+    out = []
+    for p in paths:
+        p = Path(p)
+        files = sorted(p.glob("cam2_*.jpg")) if p.is_dir() else [p]
+        out += [f for f in files if f.with_suffix(".json").exists()]
+    return out
+
+
+def draw(view, seen):
+    img = view.image.copy()
+    for s in seen:
+        col = COLOURS[s.cls]
+        u0, v0, u1, v1 = (round(float(b)) for b in s.box)
+        cv2.rectangle(img, (u0, v0), (u1, v1), col, 2 if s.whole else 1)
+        u, v = view.to_pixel(s.x, s.y)
+        cv2.drawMarker(img, (round(float(u)), round(float(v))), col, cv2.MARKER_CROSS, 12, 2)
+        d = "" if math.isnan(s.d) else f" {s.d:.0f}"
+        cv2.putText(
+            img,
+            f"{s.cls[:4]} {s.colour[:3]}{d}",
+            (u0, max(v0 - 4, 10)),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.45,
+            col,
+            1,
+            cv2.LINE_AA,
+        )
+    cu, cv_ = view.to_pixel(view.camera[0], view.camera[1])
+    cv2.drawMarker(img, (int(cu), int(cv_)), (0, 0, 255), cv2.MARKER_TILTED_CROSS, 24, 2)
+    return img
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("photos", nargs="+", help="photos or folders of them, each with its .json (tool pose)")
+    ap.add_argument("--weights", type=Path, default=None, help="default: gears_ortho_v2's, else gears_v1's")
+    ap.add_argument("--imgsz", type=int, default=1216)
+    ap.add_argument("--conf", type=float, default=0.35)
+    ap.add_argument("--out", type=Path, default=None, help="default data/world/<the first folder's name>")
+    ap.add_argument("--measure", action="store_true", help="print the rings' and carriers' diameters by colour")
+    args = ap.parse_args()
+    weights = args.weights or next(
+        (w for w in (ROOT / "runs" / n / "weights" / "best.pt" for n in ("gears_ortho_v2", "gears_v1")) if w.exists()),
+        None,
+    )
+    if weights is None:
+        raise SystemExit("no weights: train first (scripts/train_yolo.py) or give --weights")
+    files = photos_in(args.photos)
+    if not files:
+        raise SystemExit("no photos with their .json there")
+    first = Path(args.photos[0])
+    out = args.out or DATA / "world" / (first.name if first.is_dir() else first.parent.name)
+    out.mkdir(parents=True, exist_ok=True)
+    print(f"{len(files)} photos, weights {weights.relative_to(ROOT) if weights.is_relative_to(ROOT) else weights}")
+
+    loc = Locator(weights, imgsz=args.imgsz, conf=args.conf)
+    views = []
+    for f in files:
+        image, pose, width = load_photo(f)
+        view, seen = loc.look(image, pose, width)
+        views.append(seen)
+        cv2.imwrite(str(out / f"{f.stem}_world.jpg"), draw(view, seen))
+    parts, carriers = loc.merge(views)
+
+    print(
+        f"\n{'part':8s} {'colour':7s} {'kit':>4s} {'x m':>8s} {'y m':>7s} {'z_top':>6s} {'d mm':>6s} {'views':>5s}"
+        f" {'±mm':>5s} {'conf':>5s}  role / note"
+    )
+    order = {"carrier": 0, "ring": 1, "gear": 2, "peg": 3}
+    for p in sorted(parts, key=lambda p: (order[p.cls], p.colour, p.x)):
+        d = "" if math.isnan(p.d) else f"{p.d:6.1f}"
+        print(
+            f"{p.cls:8s} {p.colour:7s} {p.kit_size or '':>4} {p.x:8.4f} {p.y:7.4f} {p.z_top:6.3f} {d:>6s} "
+            f"{p.views:5d} {p.spread:5.1f} {p.conf:5.2f}  {p.role}{' / ' + p.note if p.note else ''}"
+        )
+    for c in carriers:
+        held = sum(p is not None for p in c.planets)
+        print(
+            f"carrier {c.kit.size}: centre ({c.x / 1000:.4f}, {c.y / 1000:.4f}), turn {c.yaw:.1f} deg from "
+            f"{c.seen} pegs/planets, planets {held}/4{', sun' if c.sun else ''}{', ring' if c.ring else ''}"
+        )
+    record = {
+        "photos": [str(f.relative_to(ROOT)) if f.is_relative_to(ROOT) else str(f) for f in files],
+        "parts": [
+            {
+                "cls": p.cls,
+                "colour": p.colour,
+                "kit": p.kit_size,
+                "x": round(p.x, 5),
+                "y": round(p.y, 5),
+                "z_top": round(p.z_top, 5),
+                "d_mm": None if math.isnan(p.d) else round(p.d, 1),
+                "views": p.views,
+                "spread_mm": round(p.spread, 1),
+                "conf": round(p.conf, 3),
+                "role": p.role,
+                "note": p.note,
+            }
+            for p in parts
+        ],
+        "carriers": [
+            {
+                "kit": c.kit.size,
+                "x": round(c.x / 1000, 5),
+                "y": round(c.y / 1000, 5),
+                "yaw_deg": None if math.isnan(c.yaw) else round(c.yaw, 2),
+                "pegs": None if c.pegs is None else np.round(c.pegs / 1000, 5).tolist(),
+                "planets": [p is not None for p in c.planets],
+                "sun": c.sun is not None,
+                "ring": c.ring is not None,
+            }
+            for c in carriers
+        ],
+    }
+    (out / "parts.json").write_text(json.dumps(record, indent=1))
+    print(f"\n{out / 'parts.json'}; the orthophotos with their boxes: {out}/*_world.jpg")
+
+    if args.measure:
+        print("\ndiameters by colour (every whole sighting, mm): median, spread, count")
+        for cls in ("carrier", "ring", "gear"):
+            for colour in ("black", "red", "green", "yellow", "unknown"):
+                ds = [s.d for v in views for s in v if s.cls == cls and s.colour == colour and not math.isnan(s.d)]
+                if ds:
+                    q = np.percentile(ds, [25, 50, 75])
+                    print(f"  {cls:8s} {colour:7s} {q[1]:6.1f}  ({q[0]:.1f} .. {q[2]:.1f})  n {len(ds)}")
+
+
+if __name__ == "__main__":
+    main()

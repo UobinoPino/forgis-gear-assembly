@@ -204,14 +204,45 @@ python scripts/locate_parts.py --images frames/ --imgsz 1024   # photos: overlay
 - On the robot, `to_mm` comes from the calibration: `Calibration.pixel_to_base(u, v, tcp_pose, z)` at the parts'
   height, times 1000.
 
+## 9. The parts in the robot's base frame (orthophotos)
+
+On the robot each cam2 photo is first rectified onto the table (`forgis_team.ortho`): an orthophoto at 1 px per mm,
+x right and y away from the robot, the lens and the perspective gone, grey where the camera saw nothing or the
+gripper. The detector runs on it, and `forgis_team.world` turns every box into the part's axis in the base frame (the
+parallax of the part's height solved exactly), with its colour, diameter and kit; the photos' parts are then merged.
+
+```bash
+python scripts/gripper_mask.py data/captures/bench_1 data/captures/first_look   # once: calibration/cam2/gripper_closed.png
+python scripts/measure_table.py data/captures/bench_1                           # once: calibration/table.json
+python scripts/synth_ortho.py --preview 6                 # a look at the synthetic orthophotos
+python scripts/synth_ortho.py                             # datasets/gears_ortho_v2 (~25 min on a laptop)
+python scripts/train_yolo.py --data datasets/gears_ortho_v2/data.yaml --imgsz 1216 --device 0 --epochs 100 --name gears_ortho_v2
+python scripts/locate_world.py data/captures/bench_1      # photos -> data/world/bench_1/parts.json
+```
+
+- `locate_world.py` prints every part: type, colour, kit, `x`, `y` (its axis) and `z_top` (its top) in metres in the
+  base frame, its diameter, in how many photos it was seen and how far apart those were; then each carrier's centre,
+  turn and pegs, which hold a planet, whether the sun and the ring are on. It needs the photos' `.json` (tool pose):
+  `capture_images.py` and `survey_images.py` write them.
+- The synthetic orthophotos are made the way real ones are: the parts laid out on the measured table, photographed
+  by a camera placed as the arm places cam2 (its calibration, the real gripper's mask), with their parallax (the
+  further from the camera's foot, the more of a part's wall shows), exposure, blur and noise, then rectified by the
+  same code. A box is the part as it shows, wall included.
+- The colours: `forgis_team.kit.COLOUR_KIT`, measured on the bench (`locate_world.py --measure` and the carriers'
+  peg spacing): black 140, red 130, green 130; yellow not yet seen. A ring's or carrier's kit comes from its size
+  (10 mm from kit to kit), a gear's from its colour, or from the rings and carriers of its colour on the bench.
+
 ## Layout
 
 ```
 src/forgis_team/config.py   reads .env, paths relative to the repository, opens the Cell
 src/forgis_team/kit.py      the gear kits' measures (from the CAD)
 src/forgis_team/parts.py    the parts detector's boxes -> parts in mm, kit size, carriers and what sits on them
-scripts/                    hello_cell, check_cell, fetch_examples; synth_topdown, train_yolo, locate_parts,
-                            capture_images, survey_images, prelabel
+src/forgis_team/ortho.py    a cam2 photo rectified onto the table: the orthophoto, 1 px per mm, base frame
+src/forgis_team/world.py    orthophotos' boxes -> parts in the base frame: axis, top, colour, kit; photos merged
+scripts/                    hello_cell, check_cell, fetch_examples; synth_topdown, synth_ortho, train_yolo,
+                            locate_parts, locate_world, capture_images, survey_images, prelabel, gripper_mask,
+                            measure_table
 datasets/                   datasets kept in git (images, labels)
 runs/                       training runs and weights (ignored by git)
 tests/                      offline checks of the setup

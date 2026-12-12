@@ -67,6 +67,14 @@ KITS = {
 }
 
 
+# Which colour is which kit on this cell's bench, measured on 28 photos (scripts/locate_world.py --measure): a
+# carrier's adjacent pegs are 53.7 mm apart in the 130 kit, 56.6 in the 140: black 55.8 (140), red 54.6 and green
+# 54.4 (both 130: two colours, one size). Yellow was not on the bench: its kit comes from its ring's or carrier's
+# size. A gear's kit comes from its colour (its sizes are only 2 to 4 mm apart from kit to kit), unless the bench's
+# own rings and carriers of that colour say otherwise (forgis_team.world).
+COLOUR_KIT = {"black": 140, "red": 130, "green": 130}
+
+
 def nearest_kit(part: str, diameter_mm: float) -> tuple[Kit, float]:
     """The kit whose `part` is closest to a measured diameter, and how far off it is (mm)."""
     kit = min(KITS.values(), key=lambda k: abs(k.diameter(part) - diameter_mm))
