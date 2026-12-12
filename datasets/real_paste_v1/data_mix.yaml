@@ -1,0 +1,10 @@
+# the real-based images (1485) with the synthetic ones (gears_ortho_v2's 2400); validated on real_ortho_v3_val
+train:
+  - images/train
+  - ../gears_ortho_v2/images/train
+val: ../real_ortho_v3_val/images/val
+names:
+  0: carrier
+  1: ring
+  2: gear
+  3: peg

@@ -26,6 +26,9 @@ def main() -> None:
     ap.add_argument("--batch", type=int, default=16)
     ap.add_argument("--device", default="cpu", help="cpu, or 0 for the first GPU")
     ap.add_argument("--fraction", type=float, default=1.0, help="use only this share of the training images")
+    ap.add_argument(
+        "--scale", type=float, default=0.5, help="random zoom +-this share (0.2 for orthophotos: always 1 px per mm)"
+    )
     ap.add_argument("--project", default=str(ROOT / "runs"))
     ap.add_argument("--name", default="gears_v1")
     args = ap.parse_args()
@@ -46,6 +49,7 @@ def main() -> None:
         # seen from above, upside down is as valid as mirrored; the generator already turns the parts
         flipud=0.5,
         fliplr=0.5,
+        scale=args.scale,
         degrees=0.0,
         mosaic=1.0,
         close_mosaic=min(5, max(1, args.epochs // 4)),
