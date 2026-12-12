@@ -231,6 +231,10 @@ python scripts/locate_world.py data/captures/bench_1      # photos -> data/world
   scipy`, then run with `PYTHONPATH=src` and the Python that pip installed for (`/usr/bin/python3` if `python` is a
   venv's). The weights land in `runs/` (not in git): copy `best.pt` back by hand; the team's current one is
   `models/gears_ortho_v2.pt`, which `locate_world.py` uses by default.
+- `python scripts/eval_world.py` measures the whole chain in millimetres on the synthetic test split (300 images,
+  one photo each, ground truth known). gears_ortho_v2: found 98.7-100 % of the parts; axis error median 0.22 mm
+  (gears), 0.40 (rings), 0.45 (pegs), 0.60 (carriers), 90th percentile under 1.6 mm, a few outliers up to 14 mm;
+  diameters within ±1.6 mm (p90). On the robot the calibration adds its own error on top (see below).
 - `locate_world.py` drops a part whose axis is off the table, or that fewer than a quarter of the photos that saw
   its place found (a glint, the table's edge).
 - A close look before acting (`forgis_team.closeup`, `scripts/closeup.py`, nothing moves yet): `closeup_pose` puts
