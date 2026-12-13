@@ -43,4 +43,18 @@
   training now, so its 0.996 there measures nothing: it is to be compared with v5 on a new layout before it becomes
   the default.
 
+- `gears_ortho_v6.pt` (better than v5 everywhere it was checked; the default once the fingers' correction is measured
+  again with it, see below): gears_ortho_v5 fine-tuned 30 epochs, `--scale 0.2`, on `datasets/v6/data_v6.yaml`: the
+  layouts relabelled with `locate_world.py --pixels` (loose coloured gears placed by their colour's pixels, the
+  edge rings by theirs, black edge parts greyed out; layout D added; real_paste_v3 + real_paste_v4 + the synthetic
+  set, 5370 images), Brev L40S, 2026-12-13, 23 min. Against v5 on the same labels (mAP50-95): layout C 0.955 (v5
+  0.921; rings 1.000 v5 0.930, gears 0.922 v5 0.872, pegs 0.899 v5 0.884); layout E, the runs' height (labels made
+  from v5's boxes) 0.959 (v5 0.950; gears 0.956 v5 0.932). Where it was meant to differ, on the laptop: the red edge
+  ring of layout C merged at y 0.3833 (its red pixels say 0.381-0.384; v5 0.4152), the black one 0.3791 (v5
+  0.4155); whole gears' boxes against their own colour's pixels, dy +0.10 green, +0.09 red, -0.03 yellow on C (v5
+  +0.41, +0.49, +1.36), -0.16 / +0.06 / +0.11 on E (v5 +0.72, +0.83, +0.11); the merge's spread on C 0.31 / 0.64
+  mm (v5 0.29 / 0.64), on E 0.17 / 0.48 (v5 0.18 / 0.66). Not the default yet: calibration/tool/finger_offset.json
+  was measured with v5's boxes (yellow ~2 mm farther than the others, now gone) and must be measured again with v6
+  (`scripts/finger_offset.py ... -- --weights models/gears_ortho_v6.pt`) before v6 drives the robot.
+
 `scripts/locate_world.py`, `eval_world.py` and `selfcal_hand_eye.py` use the newest model here by default. A new model that does better goes here under a new name (`gears_ortho_v6.pt`, or `gears_ortho_final.pt`), with a line in this file.
