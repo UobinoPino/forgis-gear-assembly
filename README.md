@@ -208,6 +208,17 @@ python scripts/locate_parts.py --images frames/ --imgsz 1024   # photos: overlay
 
 ## 9. The parts in the robot's base frame (orthophotos)
 
+The datasets' images, labels and ground truth are not in git (15 000 files): they are in the GitHub release
+`datasets-1`, one .tar per dataset; git keeps each dataset's README and yaml files, and `datasets/manifest.json`.
+After cloning (and on Brev, after `git pull`), get them back:
+
+```bash
+python scripts/get_datasets.py                       # all (~425 MB); or name some: real_paste_v2 real_ortho_v3_val
+# without the GitHub CLI logged in (Brev): read -s GITHUB_TOKEN && export GITHUB_TOKEN   (a token with repo access)
+python scripts/pack_datasets.py --tag datasets-2 real_paste_v3   # a new or remade dataset: pack it, then
+gh release create datasets-2 ../dataset_release/real_paste_v3.tar --title "datasets-2"   # (or gh release upload)
+```
+
 On the robot each cam2 photo is first rectified onto the table (`forgis_team.ortho`): an orthophoto at 1 px per mm,
 x right and y away from the robot, the lens and the perspective gone, grey where the camera saw nothing or the
 gripper. The detector runs on it, and `forgis_team.world` turns every box into the part's axis in the base frame (the
@@ -318,10 +329,11 @@ src/forgis_team/kit.py      the gear kits' measures (from the CAD)
 src/forgis_team/parts.py    the parts detector's boxes -> parts in mm, kit size, carriers and what sits on them
 src/forgis_team/ortho.py    a cam2 photo rectified onto the table: the orthophoto, 1 px per mm, base frame
 src/forgis_team/world.py    orthophotos' boxes -> parts in the base frame: axis, top, colour, kit; photos merged
-scripts/                    hello_cell, check_cell, fetch_examples; synth_topdown, synth_ortho, train_yolo,
+scripts/                    hello_cell, check_cell, fetch_examples; get_datasets, pack_datasets; synth_topdown,
+                            synth_ortho, train_yolo,
                             locate_parts, locate_world, eval_world, closeup, closeup_try, selfcal_hand_eye,
                             capture_images, survey_images, prelabel, gripper_mask, measure_table
-datasets/                   datasets kept in git (images, labels)
+datasets/                   datasets: READMEs, yaml, manifest.json in git; images/labels in a release
 models/                     the trained weights the team uses (gears_ortho_v4.pt, v3, v2), in git
 runs/                       training runs and weights (ignored by git)
 tests/                      offline checks of the setup
