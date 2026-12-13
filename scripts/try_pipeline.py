@@ -255,7 +255,10 @@ def options(argv=None):
     )
     t.add_argument("--tilt-scan", type=float, default=0.5, help="... the ring moved this at a time, mm ...")
     t.add_argument(
-        "--tilt-scan-by", choices=("along", "out"), default="along", help="... along A's tangent or in/out of A"
+        "--tilt-scan-by",
+        choices=("both", "out", "along"),
+        default="both",
+        help="... in/out of A's mesh, then along A's tangent (both), or only one of the two",
     )
     t.add_argument("--tilt-grid", type=float, default=0.35, help="else the places tried this far apart, mm")
     t.add_argument("--tilt-wide", type=float, default=2.5, help="... out to this far, mm (half both once C stops it)")

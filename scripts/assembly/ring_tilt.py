@@ -612,17 +612,18 @@ class Tilted:
 
     def one_by_one(self, blocked: Hold) -> Hold | None:
         """B and D one at a time, as a hand does: the ring rocked so that one of them is lower than the other, and
-        moved (along A's tangent, --tilt-scan-by along; or in/out of A's mesh, which moves along B's and D's teeth)
-        until that one takes it. Relative to the gear train that A has set, B's teeth are in step where
-        (out + along - rocked) is right and D's where (out - along + rocked) is, so the place both take follows
-        from the two. Tilted, the ring's footprint is shorter along A's line by R (1 - cos tilt): its middle sits
-        that much nearer A, as if it were that much further out; and rocked while tilted, B's and D's teeth both
-        move along by R sin(rock) sin(tilt). Both are taken at the tilt where the planet took the ring."""
+        moved until that one takes it: in/out of A's mesh (along B's and D's teeth: their phase changes, how deep
+        they are in mesh does not), then, if that found nothing, along A's tangent (--tilt-scan-by: only one of the
+        two). Relative to the gear train that A has set, B's teeth are in step where (out + along - rocked) is
+        right and D's where (out - along + rocked) is, so the place both take follows from the two. Tilted, the
+        ring's footprint is shorter along A's line by R (1 - cos tilt): its middle sits that much nearer A, as if
+        it were that much further out; and rocked while tilted, B's and D's teeth both move along by
+        R sin(rock) sin(tilt). Both are taken at the tilt where the planet took the ring."""
         args, f = self.args, self.frame
         R = f.R * 1000
         s, wide = args.tilt_scan, args.tilt_wide
         steps = [0.0] + [k * s * sign for k in range(1, int(wide / s) + 1) for sign in (1.0, -1.0)]
-        by_out = args.tilt_scan_by == "out"
+        ways = ("out", "along") if args.tilt_scan_by == "both" else (args.tilt_scan_by,)
 
         def short(tilt):  # the footprint's shortening along A's line at this tilt, mm
             return R * (1.0 - math.cos(math.radians(tilt)))
@@ -637,21 +638,24 @@ class Tilted:
             low = self.tilt_for(base, name, -1.0)  # its mesh 1 mm below its top: it takes the ring
             meet = meets(base, name)
             self.lift(replace(self.h, tilt=max(self.h.tilt, high.tilt + 0.5)), f"up, to rock {name}'s side down")
-            for k in steps:
-                if by_out:
-                    spot, what = replace(high, out=high.out + k), f"{k:+.2f} out of A"
-                else:
-                    spot, what = replace(high, yaw=high.yaw - math.degrees(k / R)), f"{k:+.2f} along A's tangent"
-                m = self.to(spot, args.tilt_touch, speed=10.0, why=f"{name} alone: {what}")
-                if m.stopped:  # A (or that planet) does not let it go there
-                    self.lift(replace(high, tilt=high.tilt + 0.5), "back")
-                    continue
-                m = self.to(replace(spot, tilt=low), why=f"down onto {name}")
-                self.lift(spot, "up")
-                if not m.stopped:
-                    rocked = R * math.sin(math.radians(base.rock - blocked.rock)) * math.sin(math.radians(meet))
-                    found[name] = (spot.out + short(meet), 0.0 if by_out else k, rocked)
-                    self.say(f"{name} takes the ring {what}")
+            for way in ways:
+                for k in steps:
+                    if way == "out":
+                        spot, what = replace(high, out=high.out + k), f"{k:+.2f} out of A"
+                    else:
+                        spot, what = replace(high, yaw=high.yaw - math.degrees(k / R)), f"{k:+.2f} along A's tangent"
+                    m = self.to(spot, args.tilt_touch, speed=10.0, why=f"{name} alone: {what}")
+                    if m.stopped:  # A (or that planet) does not let it go there
+                        self.lift(replace(high, tilt=high.tilt + 0.5), "back")
+                        continue
+                    m = self.to(replace(spot, tilt=low), why=f"down onto {name}")
+                    self.lift(spot, "up")
+                    if not m.stopped:
+                        rocked = R * math.sin(math.radians(base.rock - blocked.rock)) * math.sin(math.radians(meet))
+                        found[name] = (spot.out + short(meet), 0.0 if way == "out" else k, rocked)
+                        self.say(f"{name} takes the ring {what}")
+                        break
+                if name in found:
                     break
             if name not in found:
                 self.say(f"{name} never took the ring alone ({wide:.1f} mm each way)")

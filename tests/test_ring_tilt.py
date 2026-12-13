@@ -279,7 +279,7 @@ class FakeArm:
 OPTIONS = {  # try_pipeline.py's defaults for --ring-method tilt
     "tilt_angle": 8.0, "tilt_first": "near", "tilt_side": "+", "tilt_meet": 5.0, "tilt_out": 0.5, "tilt_rock": 0.0,
     "tilt_retries": 4, "tilt_step": 0.5, "tilt_bd": 1.0, "tilt_rock_test": 2.0, "tilt_scan": 0.5,
-    "tilt_scan_by": "along", "tilt_grid": 0.35, "tilt_wide": 2.5, "tilt_touch": 2.5, "tilt_seat": 5.0,
+    "tilt_scan_by": "both", "tilt_grid": 0.35, "tilt_wide": 2.5, "tilt_touch": 2.5, "tilt_seat": 5.0,
     "tilt_push": 8.0, "tilt_in": 6.0, "tilt_speed": 0.004, "tilt_budget": 400, "tilt_no_ref": False,
     "tilt_manual": False, "until": None,
 }  # fmt: skip

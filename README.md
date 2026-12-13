@@ -371,12 +371,14 @@ python -m pytest tests/test_ring_tilt.py                                 # its g
   D meet their tops only when it is levelled to `--tilt-meet` (5 deg): tilted, its footprint is shorter along A's
   line by R (1 - cos tilt), which moves B's and D's teeth sideways in theirs (0.6 mm at 8 deg on the 140 ring).
 - When B or D stops it: each one tried alone, the ring rocked so that it is the lower (`--tilt-rock-test`), moved
-  along A's tangent until it takes the ring; the place both take follows from the two. Else a net of places.
+  in/out of A's mesh, then along A's tangent, until it takes the ring; the place both take follows from the two.
+  Else a net of places.
 - `--tilt-manual`: `t -0.5` tilt, `y 0.3` turn about the pivot, `r 1` rock, `d 1` down, `e -0.3` in/out of A,
   `s 1.6` turn about the ring's axis, `f 3` force limit, `auto`, `seat`, `open`, `p`, `q` (out and put back).
-- The model in the tests is geometric (teeth in step within 0.35 mm, the carrier off by up to 1.5 mm from the
-  photo), not a physics engine: it checks that the moves are right and that the steps follow each other, not that
-  the real teeth behave like it.
+- The model in the tests is geometric (teeth in step within 0.35 mm, nothing gives way: no chamfers, the carrier
+  never slides), not a physics engine: it checks that the moves are right and that the steps follow each other,
+  not that the real teeth behave like it. On it, with the carrier up to 1.5 mm from where the photo says and A's
+  teeth on the ring's teeth at first in a third of the runs, the ring went in 13 times out of 20 (median 167 moves).
 
 ## Layout
 
