@@ -68,14 +68,21 @@ def draw(view, seen):
 def write_labels(dest: Path, files, orthos, parts, carriers, check: Path) -> int:
     """The orthophotos with the merged parts drawn back in as YOLO boxes: what all the photos agree on."""
     from forgis_team.kit import KITS, PEG_D
+    from forgis_team.ortho import GREY
     from forgis_team.parts import CLASSES
-    from forgis_team.world import silhouette_box
+    from forgis_team.world import RING_H, mask_region, silhouette_box
 
     for d in ("images/val", "labels/val"):
         (dest / d).mkdir(parents=True, exist_ok=True)
     shapes = []  # cls, x, y, radius, z_bottom, z_top (m)
+    masked = []  # parts left out (place_by_pixels): greyed in every photo, with their boxes there
     for p in parts:
         kit = KITS.get(p.kit_size) if p.kit_size else None
+        if getattr(p, "mask", False):
+            k = kit or KITS[140]
+            top = {"carrier": k.plate_top, "ring": RING_H, "gear": 16.0, "peg": k.peg_top}[p.cls]
+            masked.append((p, k.diameter(p.cls) / 2000, p.base / 1000, (p.base + top) / 1000))
+            continue
         if p.cls == "peg" or kit is None:
             continue
         top = {"carrier": kit.plate_top, "ring": 16.0, "gear": 16.0}[p.cls]
@@ -87,7 +94,15 @@ def write_labels(dest: Path, files, orthos, parts, carriers, check: Path) -> int
     total = 0
     for f, view in zip(files, orthos):
         H, W = view.image.shape[:2]
-        lines, vis = [], view.image.copy()
+        image = view.image.copy()
+        for p, r, zb, zt in masked:
+            u0, v0, u1, v1 = mask_region(view, p.x, p.y, r, zb, zt)
+            image[v0:v1, u0:u1] = GREY
+            for sg in p.seen:  # and its boxes in this photo, a little wider
+                if sg.view is view:
+                    a0, b0 = max(int(sg.box[0]) - 10, 0), max(int(sg.box[1]) - 10, 0)
+                    image[b0 : int(sg.box[3]) + 10, a0 : int(sg.box[2]) + 10] = GREY
+        lines, vis = [], image.copy()
         for cls, x, y, r, zb, zt in shapes:
             u0, v0, u1, v1 = silhouette_box(view, x, y, r, zb, zt)
             a0, b0, a1, b1 = max(u0, 0.0), max(v0, 0.0), min(u1, W), min(v1, H)
@@ -101,7 +116,7 @@ def write_labels(dest: Path, files, orthos, parts, carriers, check: Path) -> int
                 f"{CLASSES.index(cls)} {(a0 + a1) / 2 / W:.6f} {(b0 + b1) / 2 / H:.6f} {(a1 - a0) / W:.6f} {(b1 - b0) / H:.6f}"
             )
             cv2.rectangle(vis, (round(a0), round(b0)), (round(a1), round(b1)), COLOURS[cls], 2)
-        cv2.imwrite(str(dest / "images" / "val" / f"{f.stem}.jpg"), view.image, [cv2.IMWRITE_JPEG_QUALITY, 92])
+        cv2.imwrite(str(dest / "images" / "val" / f"{f.stem}.jpg"), image, [cv2.IMWRITE_JPEG_QUALITY, 92])
         (dest / "labels" / "val" / f"{f.stem}.txt").write_text("\n".join(lines) + "\n", newline="\n")
         cv2.imwrite(str(check / f"{f.stem}_labels.jpg"), vis)
         total += len(lines)
@@ -123,6 +138,12 @@ def main() -> None:
     ap.add_argument("--out", type=Path, default=None, help="default data/world/<the first folder's name>")
     ap.add_argument("--measure", action="store_true", help="print the rings' and carriers' diameters by colour")
     ap.add_argument("--labels", type=Path, default=None, help="write the orthophotos + consensus labels there")
+    ap.add_argument(
+        "--pixels",
+        action="store_true",
+        help="for training labels: loose coloured gears and edge parts placed by their colour's pixels, black edge "
+        "parts masked (world.place_by_pixels); parts.json gets them",
+    )
     args = ap.parse_args()
     candidates = (  # the team's models in git, newest first; then the first one
         ROOT / "models" / "gears_ortho_v5.pt",
@@ -153,6 +174,11 @@ def main() -> None:
     parts, carriers = loc.merge(views)
     for p in loc.dropped:
         print(f"dropped: {p.cls} {p.colour} at ({p.x:.4f}, {p.y:.4f}), {p.note}")
+    if args.pixels:
+        from forgis_team.world import place_by_pixels
+
+        for line in place_by_pixels(parts):
+            print(f"pixels: {line}")
 
     print(
         f"\n{'part':8s} {'colour':7s} {'kit':>4s} {'x m':>8s} {'y m':>7s} {'z_top':>6s} {'d mm':>6s} {'views':>5s}"
@@ -188,6 +214,7 @@ def main() -> None:
                 "conf": round(p.conf, 3),
                 "role": p.role,
                 "note": p.note,
+                "mask": p.mask,
             }
             for p in parts
         ],

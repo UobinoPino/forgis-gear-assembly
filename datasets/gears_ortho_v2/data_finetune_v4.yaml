@@ -1,0 +1,24 @@
+# the synthetic images, the old-exposure real orthophotos (real_ortho_v2, listed five times) and the new-exposure
+# ones (real_ortho_v3, listed eight times); validated on real_ortho_v3_val (new exposure, another layout)
+train:
+  - images/train
+  - ../real_ortho_v2/images/val
+  - ../real_ortho_v2/images/val
+  - ../real_ortho_v2/images/val
+  - ../real_ortho_v2/images/val
+  - ../real_ortho_v2/images/val
+  - ../real_ortho_v3/images/val
+  - ../real_ortho_v3/images/val
+  - ../real_ortho_v3/images/val
+  - ../real_ortho_v3/images/val
+  - ../real_ortho_v3/images/val
+  - ../real_ortho_v3/images/val
+  - ../real_ortho_v3/images/val
+  - ../real_ortho_v3/images/val
+val: ../real_ortho_v3_val/images/val
+test: images/test
+names:
+  0: carrier
+  1: ring
+  2: gear
+  3: peg

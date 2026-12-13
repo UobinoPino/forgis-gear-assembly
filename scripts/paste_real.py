@@ -33,9 +33,9 @@ import numpy as np
 
 from forgis_team.config import DATA, ROOT
 from forgis_team.kit import GEAR_THICKNESS, KITS, PEG_D
-from forgis_team.ortho import Ortho, View, load_photo
+from forgis_team.ortho import GREY, Ortho, View, load_photo
 from forgis_team.parts import CLASSES
-from forgis_team.world import silhouette_box, whole_in
+from forgis_team.world import mask_region, silhouette_box, whole_in
 
 RING_H = 16.0
 
@@ -65,7 +65,7 @@ def session_items(name: str) -> list[Item]:
     rec = json.loads((DATA / "world" / name / "parts.json").read_text())
     items = []
     for p in rec["parts"]:
-        if p["cls"] == "peg" or not p.get("kit"):
+        if p["cls"] == "peg" or not p.get("kit") or p.get("mask"):
             continue
         r, zb, zt = geometry(p["cls"], KITS[p["kit"]], p.get("base_mm") or 0.0)
         items.append(Item(p["cls"], p["x"], p["y"], r, zb, zt))
@@ -258,9 +258,17 @@ def load_scenes(names: list[str], ortho: Ortho) -> list[Scene]:
     for name in names:
         rec = json.loads((DATA / "world" / name / "parts.json").read_text())
         items = session_items(name)
+        masked = [p for p in rec["parts"] if p.get("mask")]  # never seen whole nor placeable: greyed, unseen
         for photo in rec["photos"]:
             image, pose, width = load_photo(ROOT / photo)
-            scenes.append(Scene(f"{name}_{Path(photo).stem}", ortho.rectify(image, pose, width), items))
+            view = ortho.rectify(image, pose, width)
+            for p in masked:
+                kit = KITS[p.get("kit") or 140]
+                r, zb, zt = geometry(p["cls"], kit, p.get("base_mm") or 0.0)
+                u0, v0, u1, v1 = mask_region(view, p["x"], p["y"], r, zb, zt)
+                view.image[v0:v1, u0:u1] = GREY
+                view.valid[v0:v1, u0:u1] = False
+            scenes.append(Scene(f"{name}_{Path(photo).stem}", view, items))
         print(f"  {name}: {len(rec['photos'])} photos, {len(items)} parts")
     return scenes
 

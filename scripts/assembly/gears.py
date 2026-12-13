@@ -41,7 +41,33 @@ def gear_policy(cell, args, table_tcp_z: float):
         ends in a protective stop."""
 
         def _run_force_touchdown(self, target_pose, z_start, z_floor, baseline):
-            result = super()._run_force_touchdown(target_pose, z_start, z_floor, baseline)
+            result = None
+            if getattr(args, "quick_descent", False):
+                # the descent's first part quicker, the wrench still watched, to --quick-margin above where the
+                # first contact is due: the table for a pick (the fingers go through the bore to it), the place's
+                # top for a place; then the rest at --touch-speed as before
+                pick = list(target_pose[:3]) != self.unload_at
+                due = table_tcp_z if pick else float(target_pose[2])
+                quick_end = max(due + args.quick_margin, z_floor + 0.002)
+                here = float(self.cell.state()["tcp_pose"][2])
+                if here > quick_end + 0.002:
+                    slow, t0 = self.cfg.speed_touchdown_m_s, time.monotonic()
+                    self.cfg.speed_touchdown_m_s = args.quick_speed
+                    try:
+                        first = self._guarded_touchdown_continuous(target_pose, quick_end, baseline)
+                    finally:
+                        self.cfg.speed_touchdown_m_s = slow
+                    print(
+                        f"      Quick descent: Z {here * 1000:.1f} -> {quick_end * 1000:.1f} mm at "
+                        f"{args.quick_speed * 1000:.0f} mm/s in {time.monotonic() - t0:.1f} s"
+                        + (f": CONTACT already, at {first['z_contact'] * 1000:.1f} mm" if first["contact"] else "")
+                    )
+                    if first["contact"]:
+                        result = first
+                    else:
+                        z_start = quick_end
+            if result is None:
+                result = super()._run_force_touchdown(target_pose, z_start, z_floor, baseline)
             mode = self.cell.state().get("mode")
             if mode != "ready":
                 raise RuntimeError(f"the robot is {mode!r} after the contact")
@@ -243,10 +269,47 @@ def gear_policy(cell, args, table_tcp_z: float):
     return policy
 
 
-def pick_and_place(cell, cal, args, pick_point, place_point, quat, seated=None, rise=None, peg=False) -> str:
+def finger_correction(quat, args=None, colour: str | None = None):
+    """(dx, dy) m to add to a point the camera gives, for the fingers to land on it (calibration/tool/
+    finger_offset.json, scripts/finger_offset.py): the gear's colour's (the camera puts yellow gears ~2 mm farther
+    than the others), else the file's default; or None: no file, --no-finger-offset, or the fingers turned more
+    than its max_turn_deg from the turn it was measured at."""
+    import json
+    import math
+
+    from scipy.spatial.transform import Rotation
+
+    f = ROOT / "calibration" / "tool" / "finger_offset.json"
+    if (args is not None and getattr(args, "no_finger_offset", False)) or not f.exists():
+        return None
+    c = json.loads(f.read_text())
+    x = Rotation.from_quat(quat).as_matrix()[:, 0]  # the fingers open along the tool's x
+    yaw = math.degrees(math.atan2(x[1], x[0]))
+    turn = abs((yaw - c["fingers_yaw_deg"] + 180) % 360 - 180)  # (turned 180: the same line, not the same offset)
+    if turn > c["max_turn_deg"]:
+        print(f"  NOTE: the fingers turned {turn:.0f} deg from finger_offset.json's: no correction")
+        return None
+    mm = c.get("by_colour", {}).get(colour, {}).get("correction_mm", c["correction_mm"])
+    return mm[0] / 1000, mm[1] / 1000
+
+
+def pick_and_place(
+    cell, cal, args, pick_point, place_point, quat, seated=None, rise=None, peg=False, colour=None
+) -> str:
     """One cycle: the tip into the part at pick_point, the part put down at place_point (tops, base frame).
     seated: for a sun, the tip's height below which it sits on the plate, not on the planets' teeth (a first
-    guess); rise: how much higher the plate is than what the gear lies on now (the measure used once it is picked)."""
+    guess); rise: how much higher the plate is than what the gear lies on now (the measure used once it is picked).
+    Both points moved by finger_correction for the gear's colour (the camera's places are where the parts are; the
+    fingers land a little off them, and the gear held in them is centred on the fingers; the place is its kit's)."""
+    corr = finger_correction(quat, args, colour)
+    if corr is not None:
+        pick_point, place_point = list(pick_point), list(place_point)
+        for p in (pick_point, place_point):
+            p[0], p[1] = p[0] + corr[0], p[1] + corr[1]
+        print(
+            f"  the fingers' correction (finger_offset.json, {colour or 'default'}): x {corr[0] * 1000:+.2f}, "
+            f"y {corr[1] * 1000:+.2f} mm"
+        )
     pick = cal.tcp_for_tip(pick_point, quat)
     place = cal.tcp_for_tip(place_point, quat)
     table = cal.tcp_for_tip([pick_point[0], pick_point[1], args.table_z], quat)[2]

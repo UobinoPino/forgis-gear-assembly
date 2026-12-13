@@ -1,0 +1,96 @@
+{
+ "datasets": {
+  "gears_ortho_v2": {
+   "asset": "gears_ortho_v2.tar",
+   "bytes": 221388800,
+   "files": 9000,
+   "release": "datasets-1",
+   "sha256": "c3a7c6ffe58c74a2111d1da3e7163a79a8235a882731de8575864cd9fef90485"
+  },
+  "real_ortho_e": {
+   "asset": "real_ortho_e.tar",
+   "bytes": 4075520,
+   "files": 76,
+   "release": "datasets-2",
+   "sha256": "4b4eb0911ad24d75948ce4a7a51ff7392aa29076e37790e87fef4b9d08eb58f9"
+  },
+  "real_ortho_v1": {
+   "asset": "real_ortho_v1.tar",
+   "bytes": 1597440,
+   "files": 56,
+   "release": "datasets-1",
+   "sha256": "8fdfee9b5bf74d15b8467895b3d325cc40d2f213edcdf4ba4c55e917dd57988d"
+  },
+  "real_ortho_v2": {
+   "asset": "real_ortho_v2.tar",
+   "bytes": 2447360,
+   "files": 100,
+   "release": "datasets-1",
+   "sha256": "5dee4d2824eaf4cf7a34c71065c8304c7230c800f34a444b96cf551423eff24e"
+  },
+  "real_ortho_v3": {
+   "asset": "real_ortho_v3.tar",
+   "bytes": 3983360,
+   "files": 114,
+   "release": "datasets-1",
+   "sha256": "10bd5d8a0d7934d8d7281e2dd5be82ddc02afb6e6e1cf4e6a1f52c74588444e1"
+  },
+  "real_ortho_v3_val": {
+   "asset": "real_ortho_v3_val.tar",
+   "bytes": 1689600,
+   "files": 50,
+   "release": "datasets-1",
+   "sha256": "ecaccc519c2cc0f8ea3b870f58510e8beb627ab0a661c4f55bc62197adb816af"
+  },
+  "real_ortho_v4": {
+   "asset": "real_ortho_v4.tar",
+   "bytes": 5539840,
+   "files": 164,
+   "release": "datasets-2",
+   "sha256": "ff512c12e9af547691d37dae2b2486432ce2094edb5045fad832e251a32aa34d"
+  },
+  "real_ortho_v4_val": {
+   "asset": "real_ortho_v4_val.tar",
+   "bytes": 1658880,
+   "files": 50,
+   "release": "datasets-2",
+   "sha256": "1b0bd219d8f7453952ab08da2cecdd025d2d73f4c2d3ba76fa0e57def5e05d5e"
+  },
+  "real_paste_c": {
+   "asset": "real_paste_c.tar",
+   "bytes": 36864000,
+   "files": 1050,
+   "release": "datasets-1",
+   "sha256": "432c20ccabd8ddb6c39c03321bb1c34df1fb047eeddd68e7050f9ac6e75613b2"
+  },
+  "real_paste_v1": {
+   "asset": "real_paste_v1.tar",
+   "bytes": 94208000,
+   "files": 2970,
+   "release": "datasets-1",
+   "sha256": "a05a8a5be163a8e9fa7a78d628302fb6dbd2b2ec8fb53ceb1956c27e31ae2a96"
+  },
+  "real_paste_v2": {
+   "asset": "real_paste_v2.tar",
+   "bytes": 63262720,
+   "files": 1920,
+   "release": "datasets-1",
+   "sha256": "5496d0fb953570c7a53b4b8f5ba3517b48b497d8154c7f7375c3cbce341c7292"
+  },
+  "real_paste_v3": {
+   "asset": "real_paste_v3.tar",
+   "bytes": 112158720,
+   "files": 3520,
+   "release": "datasets-2",
+   "sha256": "944e6e1da2b564e7f0f8e1c2e416df77905591de53dc85b345b2f519073f39a5"
+  },
+  "real_paste_v4": {
+   "asset": "real_paste_v4.tar",
+   "bytes": 80189440,
+   "files": 2420,
+   "release": "datasets-2",
+   "sha256": "ba22aea407d71429acd76e8f204c8cfb8335a7606575eabf260b55df59ed9ef5"
+  }
+ },
+ "repo": "UobinoPino/forgis-gear-assembly"
+}

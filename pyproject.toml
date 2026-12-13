@@ -16,6 +16,8 @@ dependencies = [
 episodes = ["mcap", "mcap-ros2-support"]
 # the parts detector (YOLO) and its synthetic data: scripts/synth_topdown.py, train_yolo.py, locate_parts.py
 vision = ["ultralytics", "scipy"]
+# the bench's 3D scene (scripts/bench_scene.py): the Rerun SDK and its viewer
+scene = ["rerun-sdk"]
 # find the parts with SAM 3 (scripts/localization, try_pipeline.py --sam3); torch and torchvision for a CPU:
 # pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
 sam3 = ["torch", "torchvision", "transformers", "pillow"]

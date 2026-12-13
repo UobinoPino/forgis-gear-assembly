@@ -40,8 +40,9 @@ class Auto:
         ("Enter = a new photo", ""),
     )
 
-    def __init__(self, colours, limit: float, tries: int, recovers: int, out: Path):
+    def __init__(self, colours, limit: float, tries: int, recovers: int, out: Path, ring: bool = True):
         self.colours, self.limit, self.tries, self.recovers = list(colours), limit, tries, recovers
+        self.ring = ring  # False (--auto-no-ring): a kit is complete with its four planets and its sun
         self.file = out / "auto.json"
         self.began = time.monotonic()
         self.until = self.began + limit if limit else None  # (time.monotonic) the run's last moment, or None
@@ -85,6 +86,9 @@ class Auto:
     @staticmethod
     def score(k: dict) -> int:
         return k["planets"] + k["sun"] + k["ring"]
+
+    def complete(self, k: dict) -> bool:
+        return bool(k["ring"] or (not self.ring and k["sun"] and k["planets"] >= 4))
 
     @staticmethod
     def bare(c: dict, seen: list) -> list:
@@ -160,7 +164,7 @@ class Auto:
             k = self.kits.setdefault(colour, {"planets": 0, "sun": False, "ring": False, "fails": 0, "last": ""})
             state = f"{colour} {k.get('kit', '')}: {k['planets']}/4 planets, {'sun on' if k['sun'] else 'no sun'}, "
             state += "ring on" if k["ring"] else "no ring"
-            if k["ring"]:
+            if self.complete(k):
                 notes.append(f"{state}: complete")
                 continue
             if k["fails"] >= self.tries:
@@ -247,4 +251,4 @@ class Auto:
                 )
             self.write()
         asked = [self.kits.get(colour) for colour in self.colours] or list(self.kits.values())
-        return 0 if asked and all(k and k["ring"] for k in asked) else 1
+        return 0 if asked and all(k and self.complete(k) for k in asked) else 1

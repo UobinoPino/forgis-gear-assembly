@@ -1,0 +1,13 @@
+# recipe v5 / v5s, for the final model: every real-based image, layout C's included, with the synthetic ones.
+# val is layout C again: trained on now, so its score is only a check that nothing broke, not a measure.
+train:
+  - ../real_paste_v2/images/train
+  - ../real_paste_v1/images/train
+  - ../real_paste_c/images/train
+  - ../gears_ortho_v2/images/train
+val: ../real_ortho_v3_val/images/val
+names:
+  0: carrier
+  1: ring
+  2: gear
+  3: peg

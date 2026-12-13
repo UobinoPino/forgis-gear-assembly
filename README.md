@@ -188,11 +188,183 @@ Rules for the shared instance:
 - One folder or branch per person, so nobody overwrites anyone else's work.
 - It uses credits while running: stop it when nobody is training.
 
+## 8. Finding the parts (YOLO)
+
+A detector for the parts seen from above: carrier, ring, gear (planets and the sun are the same part) and peg (a
+carrier's peg with nothing on it). It learns from synthetic images made from the organisers' CAD; then
+`forgis_team.parts.interpret` turns its boxes into millimetres, the kit size, each carrier's centre and turn (fitted to
+its pegs) and what already sits on it. The kits' measures are in `forgis_team.kit`.
+
+```bash
+pip install -e ".[vision]"                                     # Ultralytics (YOLO) and SciPy
+python scripts/synth_topdown.py                                # datasets/gears_synth_v1 (needs the CAD folder)
+python scripts/train_yolo.py --data datasets/gears_synth_v1/data.yaml --epochs 12 --imgsz 512  # CPU: ~8 min an epoch
+python scripts/locate_parts.py --eval datasets/gears_synth_v1  # error in mm on the synthetic test images
+python scripts/locate_parts.py --images frames/ --imgsz 1024   # photos: overlays in runs/gears_v1/located/
+```
+
+- `datasets/gears_synth_v1/`: 1600 images with boxes and ground truth, the first top-down set, superseded by the
+  orthophotos (`gears_ortho_v2`) and no longer in git (its last version: commit 92234cb3).
+  `python scripts/synth_topdown.py` makes them again or a new set; it needs the organisers' CAD folder (`TEAM_CAD_DIR`
+  in `.env`, else `data/cad/`).
+- On a GPU (Brev): `python scripts/train_yolo.py --data datasets/gears_synth_v1/data.yaml --device 0 --epochs 100`.
+- Real photos, to train on them too: `python scripts/capture_images.py` (moves nothing: Enter for each photo, saved
+  with the robot's pose in `data/captures/`), then `python scripts/prelabel.py data/captures/<session> --name real_v1`
+  writes `datasets/real_v1/` with the detector's boxes: correct them in CVAT, Label Studio or Roboflow, then train.
+- Or the arm takes them by itself: `python scripts/survey_images.py --dry-run` prints ~27 poses above where it starts
+  (3 heights, shifted, turned, tilted; 5 cm/s, the TCP never below 12 cm), then without `--dry-run` it visits them
+  with a cam2 photo at each and comes back. Someone at the emergency stop.
+- Photos larger than the training images (cam2 gives 2048 x 1536) need a larger `--imgsz` (1024 or more), so that the
+  parts keep about the size in pixels they had in training.
+- On the robot, `to_mm` comes from the calibration: `Calibration.pixel_to_base(u, v, tcp_pose, z)` at the parts'
+  height, times 1000.
+
+## 9. The parts in the robot's base frame (orthophotos)
+
+The datasets' images, labels and ground truth are not in git (15 000 files): they are in the GitHub release
+`datasets-1`, one .tar per dataset; git keeps each dataset's README and yaml files, and `datasets/manifest.json`.
+After cloning (and on Brev, after `git pull`), get them back:
+
+```bash
+python scripts/get_datasets.py                       # all (~425 MB); or name some: real_paste_v2 real_ortho_v3_val
+# without the GitHub CLI logged in (Brev): read -s GITHUB_TOKEN && export GITHUB_TOKEN   (a token with repo access)
+python scripts/pack_datasets.py --tag datasets-2 real_paste_v3   # a new or remade dataset: pack it, then
+gh release create datasets-2 ../dataset_release/real_paste_v3.tar --title "datasets-2"   # (or gh release upload)
+```
+
+On the robot each cam2 photo is first rectified onto the table (`forgis_team.ortho`): an orthophoto at 1 px per mm,
+x right and y away from the robot, the lens and the perspective gone, grey where the camera saw nothing or the
+gripper. The detector runs on it, and `forgis_team.world` turns every box into the part's axis in the base frame (the
+parallax of the part's height solved exactly), with its colour, diameter and kit; the photos' parts are then merged.
+
+```bash
+python scripts/gripper_mask.py data/captures/bench_1 data/captures/first_look   # once: calibration/cam2/gripper_closed.png
+python scripts/measure_table.py data/captures/bench_1                           # once: calibration/table.json
+python scripts/synth_ortho.py --preview 6                 # a look at the synthetic orthophotos
+python scripts/synth_ortho.py                             # datasets/gears_ortho_v2 (~25 min on a laptop)
+python scripts/train_yolo.py --data datasets/gears_ortho_v2/data_realval.yaml --imgsz 1216 --device 0 --epochs 80 --name gears_ortho_v2
+python scripts/locate_world.py data/captures/bench_1      # photos -> data/world/bench_1/parts.json
+python scripts/bench_scene.py data/world/bench_1/parts.json --kit red   # inventory, CAD on the photos, 3D scene
+```
+
+- `bench_scene.py` (`forgis_team.scene`, `pip install -e ".[scene]"`) checks the survey against reality: every
+  part's CAD (the organisers' STL, `TEAM_CAD_DIR` in `.env`) placed where the survey found it, its outline drawn
+  over each photo (`data/world/<session>/cad/*_cad.jpg`: it should sit on its part) and in a 3D scene with the
+  table's photo and the survey's cameras (`scene.rrd`: `rerun data/world/<session>/scene.rrd`). It counts the parts
+  by colour and says whether a colour's kit (1 carrier, 5 gears, 1 ring) can be assembled, with which parts and
+  where, or what is missing (and the same-size parts of other colours). In code: `Bench.from_world(*loc.merge(views))`
+  then `bench.kit_for("red")`. A carrier is turned by its pegs; a gear's or a ring's turn is not measured (0).
+
+- `data_realval.yaml` trains on the synthetic images and validates on `datasets/real_ortho_v1`: 28 real orthophotos
+  of the bench labelled by what all of them agree on (`locate_world.py --labels`: the merged parts drawn back into
+  each photo), so the best weights are picked on real images. `data.yaml` validates on the synthetic val split.
+- On it, gears_v1 scores mAP50 0.86, mAP50-95 0.62, recall 0.79; gears_ortho_v2 (YOLO26n, 2026-12-12 on a Brev
+  L40S: 18 s an epoch, best at epoch 50, stopped at 70) mAP50 0.97, mAP50-95 0.77, recall 0.95 (carriers 0.93 and
+  rings 0.96 mAP50-95). With it the bench's diameters land on the kits': black carrier 140.4 mm, red 130.3, black
+  ring 140.5, loose black gears 43.0-43.3; a part's position agrees across photos within 1-3 mm.
+- On a Brev instance `pip install -e ".[vision]"` can fail (an old pip, no editable install): `pip install ultralytics
+  scipy`, then run with `PYTHONPATH=src` and the Python that pip installed for (`/usr/bin/python3` if `python` is a
+  venv's). The weights land in `runs/` (not in git): copy `best.pt` back by hand; the team's current one is
+  `models/gears_ortho_v2.pt`, which `locate_world.py` uses by default.
+- `python scripts/eval_world.py` measures the whole chain in millimetres on the synthetic test split (300 images,
+  one photo each, ground truth known). gears_ortho_v2: found 98.7-100 % of the parts; axis error median 0.22 mm
+  (gears), 0.40 (rings), 0.45 (pegs), 0.57 (carriers); for the parts seen whole (what a merged position is made
+  of) the 90th percentile is 0.67 mm (gears), 0.75 (rings), 0.95 (pegs), 1.06 (carriers). Partly hidden or cut
+  parts are worse (p90 2-3 mm: the box is a guess there), and so are the gears whose carrier the photo does not show
+  (taken as on the table, up to 14 mm off). Merging photos fixes both: on synthetic layouts seen from 6 poses each
+  (`synth_ortho.py --multiview 40 --views 6 --out data/synth_multiview`) the merged parts are 0.18 mm off (median),
+  0.46 mm (p90). On the robot the calibration adds its own error on top (next point).
+- cam2's calibration refined on the bench (`scripts/selfcal_hand_eye.py data/captures/bench_1 --intrinsics --write`,
+  `forgis_team.selfcal`): parts that stood still must come out at the same place in every photo; the camera's turn
+  and shift on the tool and the lens's focal, centre and distortion are changed a little to make them. On synthetic
+  layouts it finds a known error put into the calibration (0.3 deg, 1.5 mm, 0.4 % focal, 3 px) back exactly. On the
+  bench, fitted on half the photos, the other half's spread goes from 1.5 to 1.0 mm rms (p90 2.1 to 1.3); both
+  halves find the same change (focal +1.7 %, the camera 6 mm further back along its axis, 0.2 deg). The result is
+  `calibration/cam2/refined.json`, which `Calibration.load()` uses (delete it to go back to the board's). With it a
+  part's spread across the bench photos is 0.60 mm (median; 1.15 before), the diameters stay within 1 % of the
+  kits'. What it cannot see is a shift of everything alike: the fingertip check on the robot says that.
+  Checked across sessions (each folder's parts merged on their own: they moved in between): fitted on bench_1, the
+  evening's bench_2_low spread goes from 2.25 to 1.58 mm rms; fitted on bench_2_low, bench_1's from 1.46 to 1.03.
+  `refined.json` is now the fit on all five sessions (bench_1, bench_2_low, bench_3a/b/c): fitted on any one of
+  them, the others' spread drops 30-45 % (e.g. 1.84 -> 0.99 mm rms); all together 1.86 -> 1.05 mm (focal +1.7 %,
+  the camera 6.3 mm further back along its axis, 0.4 deg).
+  Fitted again on 2026-12-13 with gears_ortho_v5's boxes on all six sessions (bench_4 = layout D added): the same
+  calibration within 0.02 deg, 0.05 mm and 0.02 % of focal (spread 1.64 -> 0.53 mm rms, v3's boxes gave 1.05);
+  fitted on the five older ones it does no better than refined.json on layout D, which neither saw (0.60 / 1.20 mm
+  median / p90): refined.json kept. The camera has not moved since (layout D's own fit agrees).
+- cam2's exposure (read on /cameras/settings and /cameras/cam2/stats through the Foxglove bridge): auto exposure
+  at its 48 ms cap (cell.yaml's ExposureAutoUpperLimit), auto gain climbing (12.4 dB at the node's start): the
+  black gripper is 39 % of the frame, so the white table is saturated in 98-99 % of its pixels, from 31 cm as from
+  38 cm. Light colours come out pale; every part is still read as its colour. The teams' gateway cannot change it:
+  it takes the cell's profile on the Jetson (`~/cell/cells/UR12e_1/cell.yaml`, cam2's settings) and a cell restart.
+  **Changed on 2026-12-12 at 23:08 (agreed with the organisers):** cam2's settings are now `<<: *lucid`,
+  `GainAuto: "Off"`, `Gain: 0.0` (auto exposure kept, capped at 48 ms); cam1 untouched. The table went from
+  98-99 % saturated to a median of 184 (28 % at 255, the hot spot), the yellow and green parts came back full
+  coloured. The original is `~/cell/cells/UR12e_1/cell.yaml.bak-20261212-gearfitters` on the Jetson: copy it back
+  and `systemctl --user restart cell` to undo. Photos taken before that look different (data/captures/bench_1,
+  bench_2_low): a model fine-tuned on them should see new-exposure photos too.
+- Fine-tuning on real photos: `datasets/real_ortho_v2` (the evening's 50-photo survey, consensus labels) and
+  `datasets/gears_ortho_v2/data_finetune.yaml` (the synthetic images plus the real ones listed ten times, validated
+  on bench_1's `real_ortho_v1`): `python scripts/train_yolo.py --data datasets/gears_ortho_v2/data_finetune.yaml
+  --model models/gears_ortho_v2.pt --imgsz 1216 --device 0 --epochs 40 --name gears_ortho_v3`. With the new
+  exposure: `datasets/real_ortho_v3` (layouts A and B, 57 photos) and `real_ortho_v3_val` (layout C, 25),
+  `data_finetune_v4.yaml`, from `models/gears_ortho_v3.pt`, `--name gears_ortho_v4`: on layout C mAP50-95 0.922
+  with the corrected labels (v3 0.781), a part's spread over its 25 photos 0.40 mm median, 1.00 mm p90 (v3 1.00,
+  1.93).
+- `gears_ortho_v5` (the default now): v4 fine-tuned on `real_paste_v2/data_mix2.yaml` (real-based copy-paste images
+  plus the synthetic ones) with `--scale 0.2`: on layout C mAP50-95 0.956, spread 0.30 mm median, 0.70 mm p90; the
+  final model's data, layout C included, is in `datasets/final/`.
+- Every part takes its kit from its colour (`kit.COLOUR_KIT`); a ring's or carrier's measured size only checks it.
+  At the new exposure the green 130 ring read 135 mm (v3: its shadow in the box), the labels of layouts A-C made it
+  a 140 ring from that, and v4, trained on them, read 139: a ruler says 130, and so do its green pixels. When a
+  ring's or carrier's size disagrees with its colour's kit by more than 5 mm, `locate_world` now takes its place and
+  size from its own colour's pixels (`world.colour_box`; not for black): the green ring moved 6-7 mm, back to 130 mm.
+  real_ortho_v3, real_ortho_v3_val and both real_paste sets were made again with that.
+- `locate_world.py` drops a part whose axis is off the table, or that fewer than a quarter of the photos that saw
+  its place found (a glint, the table's edge).
+- A close look before acting (`forgis_team.closeup`, `scripts/closeup.py`, nothing moves yet): `closeup_pose` puts
+  cam2 ~31 cm above the table with the part just in front of the closed fingers (they sit on the optical axis),
+  2.7 px/mm, slant ~0.25; `refine` fits the part's outline (tooth tips, rims) as its top and foot discs with their
+  parallax. On the goto_ring hover photo (camera 24 cm up, 61 % of the black ring's rim seen) the fit's rms is
+  0.15 mm and its centre is 0.6 mm from the survey's; on the survey photos that see a part from near, a part's
+  centre repeats within ~1 mm. Its diameters read 2-3 mm small (a lit rim looks like table): the kit comes from
+  the detector's. A carrier's centre hole (21.8 mm, the table seen through) is fitted too, as the two circles' common
+  part: on the red carrier, 13 photos, it lands 0.2 mm from the rim's centre; a sun on the carrier hides it. The
+  ~0.9 mm a part's centre moves from photo to photo is the same for both fits: it comes from the photos' poses and
+  the calibration, not from the fitting. Planets on a carrier of their colour, and pegs, are not refined yet.
+- On the robot (2026-12-12, `scripts/closeup_try.py`): overview from TCP 0.30 m, close look at the red carrier from
+  TCP 0.16 m (rim and hole centres 0.2 mm apart, both fits under 0.2 mm rms, 1.6 mm from the overview's), turn from
+  its 4 pegs, then the fingertip 2 cm above a peg: centred by eye, ~1 mm one way and 2-3 mm the other, read off
+  phone photos with a ruler (±1-2 mm). Enough to grasp; to put a planet on a peg (0.5 mm play) the last
+  millimetres need a measurement nearer the peg or a compliant, searching insertion.
+
+- `locate_world.py` prints every part: type, colour, kit, `x`, `y` (its axis) and `z_top` (its top) in metres in the
+  base frame, its diameter, in how many photos it was seen and how far apart those were; then each carrier's centre,
+  turn and pegs, which hold a planet, whether the sun and the ring are on. It needs the photos' `.json` (tool pose):
+  `capture_images.py` and `survey_images.py` write them.
+- The synthetic orthophotos are made the way real ones are: the parts laid out on the measured table, photographed
+  by a camera placed as the arm places cam2 (its calibration, the real gripper's mask), with their parallax (the
+  further from the camera's foot, the more of a part's wall shows), exposure, blur and noise, then rectified by the
+  same code. A box is the part as it shows, wall included.
+- The colours: `forgis_team.kit.COLOUR_KIT`, measured on the bench (`locate_world.py --measure` and the carriers'
+  peg spacing): black 140, red 130, green 130, yellow 150. A ring's or carrier's kit comes from its size
+  (10 mm from kit to kit), a gear's from its colour, or from the rings and carriers of its colour on the bench.
+
 ## Layout
 
 ```
 src/forgis_team/config.py   reads .env, paths relative to the repository, opens the Cell
-scripts/                    hello_cell, check_cell, fetch_examples
+src/forgis_team/kit.py      the gear kits' measures (from the CAD)
+src/forgis_team/parts.py    the parts detector's boxes -> parts in mm, kit size, carriers and what sits on them
+src/forgis_team/ortho.py    a cam2 photo rectified onto the table: the orthophoto, 1 px per mm, base frame
+src/forgis_team/world.py    orthophotos' boxes -> parts in the base frame: axis, top, colour, kit; photos merged
+scripts/                    hello_cell, check_cell, fetch_examples; get_datasets, pack_datasets; synth_topdown,
+                            synth_ortho, train_yolo,
+                            locate_parts, locate_world, eval_world, closeup, closeup_try, selfcal_hand_eye,
+                            capture_images, survey_images, prelabel, gripper_mask, measure_table
+datasets/                   datasets: READMEs, yaml, manifest.json in git; images/labels in a release
+models/                     the trained weights the team uses (gears_ortho_v5.pt, v4, v3, v2), in git
+runs/                       training runs and weights (ignored by git)
 tests/                      offline checks of the setup
 examples/cell_api/          official examples, downloaded (ignored by git)
 data/                       images, episodes, outputs (ignored by git)

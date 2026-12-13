@@ -67,7 +67,9 @@ from forgis_team import DATA, ROOT, CellConfig
 from forgis_team.calibration import Calibration, observe_pose, straight_down
 
 
-def main(argv=None) -> int:
+def options(argv=None):
+    """The parser and the parsed options, the speeds filled in (--fast or not): main's, and other scripts' that
+    run the same pick and place (scripts/finger_offset.py)."""
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument(
         "--auto",
@@ -82,6 +84,7 @@ def main(argv=None) -> int:
         help="the demonstration: --auto yellow green --fast (the yellow kit, then the green one; --auto-time applies)",
     )
     p.add_argument("--auto-time", type=float, default=600.0, help="--auto: the run ends after this, s (0: no limit)")
+    p.add_argument("--auto-no-ring", action="store_true", help="--auto: the four planets and the sun only, no ring")
     p.add_argument(
         "--auto-tries",
         type=int,
@@ -186,7 +189,33 @@ def main(argv=None) -> int:
     p.add_argument("--ring-press", type=float, default=6.0, help="ring: its rim is touched with this, N")
     p.add_argument("--ring-press-max", type=float, default=15.0, help="ring: ... up to this if a side stays high, N")
     p.add_argument("--ring-kit", type=int, choices=(130, 140, 150, 160), help="ring: its kit, instead of the photo's")
-    p.add_argument("--no-close-look", action="store_true", help="ring: no second photo from above the carrier")
+    p.add_argument(
+        "--quick-descent",
+        action="store_true",
+        help="pick and place: the force-watched descents quicker (--quick-speed) down to --quick-margin above the "
+        "first contact due (the table for a pick, the place's top for a place), then --touch-speed",
+    )
+    p.add_argument("--quick-speed", type=float, default=0.015, help="--quick-descent: its speed, m/s")
+    p.add_argument("--quick-margin", type=float, default=0.008, help="--quick-descent: it ends this far above, m")
+    p.add_argument("--no-times", action="store_true", help="no time (s from the start) in front of each line")
+    p.add_argument(
+        "--photo-by-stamp",
+        action="store_true",
+        help="a photo is the first frame stamped --photo-settle s after the arm was seen still, instead of waiting "
+        "for two frames that look the same",
+    )
+    p.add_argument("--photo-settle", type=float, default=0.15, help="--photo-by-stamp: s past the arm still")
+    p.add_argument(
+        "--no-finger-offset",
+        action="store_true",
+        help="pick and place: the camera's places as they are, without calibration/tool/finger_offset.json",
+    )
+    p.add_argument(
+        "--no-close-look",
+        action="store_true",
+        help="no second photo from straight above: of the carrier and the ring (ring), of the gear before it is "
+        "taken and of the carrier's centre before a sun is put on it (gears)",
+    )
     p.add_argument("--ring-lift", type=float, default=0.08, help="ring: how high it is lifted, m")
     p.add_argument("--grasp-mode", choices=("force", "stepped"), default="force", help="as gear_pick_place.py")
     p.add_argument("--step-confirm", action="store_true", help='pick and place: type "go" before every step')
@@ -217,6 +246,37 @@ def main(argv=None) -> int:
         if getattr(args, name) is None:
             setattr(args, name, fast if args.fast else slow)
     args.until = None  # (time.monotonic) when an automatic run's time is over
+    from assembly import vision
+
+    vision.PHOTO_BY_STAMP, vision.PHOTO_SETTLE_S = args.photo_by_stamp, args.photo_settle
+    return p, args
+
+
+class Timed:
+    """stdout with the time since the start (s) in front of each line: where a run spends its time."""
+
+    def __init__(self, out):
+        self.out, self.t0, self.fresh = out, time.monotonic(), True
+
+    def write(self, text: str) -> int:
+        for piece in text.splitlines(keepends=True):
+            if self.fresh:
+                self.out.write(f"{time.monotonic() - self.t0:7.2f} ")
+            self.out.write(piece)
+            self.fresh = piece.endswith("\n")
+        return len(text)
+
+    def flush(self) -> None:
+        self.out.flush()
+
+    def __getattr__(self, name):
+        return getattr(self.out, name)
+
+
+def main(argv=None) -> int:
+    p, args = options(argv)
+    if not args.no_times and not isinstance(sys.stdout, Timed):
+        sys.stdout = Timed(sys.stdout)
     if args.auto is not None:
         if args.sam3 or args.raw or args.json:
             p.error("--auto works on --yolo's parts (the orthophoto): not with --sam3, --raw or --json")
@@ -243,13 +303,16 @@ def main(argv=None) -> int:
             limit = f"at most {args.auto_time / 60:.0f} min" if args.auto_time else "no time limit"
             print(
                 f"Automatic run ({limit}): photo, parts, then "
-                f"{'the ' + ', '.join(args.auto) + ' kit' if args.auto else 'every kit seen'}: four planets, the sun, "
-                "the ring. No key is pressed after this one; Ctrl-C stops the arm. A protective stop is "
+                f"{'the ' + ', '.join(args.auto) + ' kit' if args.auto else 'every kit seen'}: four planets, the sun"
+                + ("" if args.auto_no_ring else ", the ring")
+                + ". No key is pressed after this one; Ctrl-C stops the arm. A protective stop is "
                 + ("cleared by the run." if args.auto_recover else "asked about at the keyboard.")
             )
             if input("Someone at the emergency stop for the whole run? Type yes: ").strip().lower() != "yes":
                 return 0
-            auto.AUTO = auto.Auto(args.auto, args.auto_time, args.auto_tries, args.auto_recover, out)
+            auto.AUTO = auto.Auto(
+                args.auto, args.auto_time, args.auto_tries, args.auto_recover, out, ring=not args.auto_no_ring
+            )
             args.until = auto.AUTO.until
         if args.go:
             pose = observe_pose()
@@ -325,6 +388,7 @@ def main(argv=None) -> int:
                 return 1
 
             points, pixels, labels, seats, floors, plates, rings, sizes = {}, {}, {}, {}, {}, {}, {}, {}
+            colours = {}
             centres = {}
             for o in objects:
                 u, v = o["center"]["x"], o["center"]["y"]
@@ -344,6 +408,7 @@ def main(argv=None) -> int:
                     o.get("plate"),
                 )
                 rings[str(o["id"])], sizes[str(o["id"])] = o.get("ring"), o.get("d")
+                colours[str(o["id"])] = o.get("colour")
                 if "carrier" in o:
                     centres[str(o["id"])] = o
                 print(f"  {o['id']}{label}: x {x[0]:.4f}  y {x[1]:.4f}  top at z {x[2]:.4f} m")
@@ -438,6 +503,15 @@ def main(argv=None) -> int:
                             print(
                                 "  NOTE: that is not a gear onto a peg or a carrier's centre. Look at the two numbers in found.jpg again."
                             )
+                        if ortho and not args.no_close_look and not args.plan_only and "gear" in labels[choice]:
+                            # the first photo is tilted and from afar: the gear seen again from straight above,
+                            # before the fingers go into its bore (its place: the next block)
+                            question = "  Someone at the emergency stop? Type yes for the photos from straight above: "
+                            if ask(question).strip().lower() != "yes":
+                                continue
+                            seen = close_look(cell, cal, args, weights, start, points[choice], "gear")
+                            if seen:
+                                points[choice], floors[choice] = np.array(seen["base"]), seen.get("floor")
                         if ortho and not args.no_close_look and not args.plan_only and centres:
                             # the place seen again from straight above its carrier: seen from afar and aslant,
                             # a peg or a carrier's centre can be some mm off (13 December: every yellow planet
@@ -481,7 +555,8 @@ def main(argv=None) -> int:
                                 quat,
                                 seats[where],
                                 rise,
-                                labels[where].startswith(" (peg"),
+                                peg=labels[where].startswith(" (peg"),
+                                colour=colours[choice],
                             )
                         except (CellError, RuntimeError, ValueError) as e:
                             status = f"not done: {e}"

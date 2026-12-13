@@ -1,0 +1,32 @@
+# recipe v4b, for the final model: the synthetic images, the old-exposure real orthophotos (real_ortho_v2, five
+# times) and the new-exposure ones, layout C's included (real_ortho_v3 and real_ortho_v3_val, eight times each).
+# val is layout C again: trained on now, so its score is only a check that nothing broke, not a measure.
+train:
+  - ../gears_ortho_v2/images/train
+  - ../real_ortho_v2/images/val
+  - ../real_ortho_v2/images/val
+  - ../real_ortho_v2/images/val
+  - ../real_ortho_v2/images/val
+  - ../real_ortho_v2/images/val
+  - ../real_ortho_v3/images/val
+  - ../real_ortho_v3/images/val
+  - ../real_ortho_v3/images/val
+  - ../real_ortho_v3/images/val
+  - ../real_ortho_v3/images/val
+  - ../real_ortho_v3/images/val
+  - ../real_ortho_v3/images/val
+  - ../real_ortho_v3/images/val
+  - ../real_ortho_v3_val/images/val
+  - ../real_ortho_v3_val/images/val
+  - ../real_ortho_v3_val/images/val
+  - ../real_ortho_v3_val/images/val
+  - ../real_ortho_v3_val/images/val
+  - ../real_ortho_v3_val/images/val
+  - ../real_ortho_v3_val/images/val
+  - ../real_ortho_v3_val/images/val
+val: ../real_ortho_v3_val/images/val
+names:
+  0: carrier
+  1: ring
+  2: gear
+  3: peg

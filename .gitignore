@@ -26,6 +26,13 @@ outputs/
 *.mcap
 knowledge_base
 *.jpg
+# ...except the datasets the team keeps in git (their caches stay out)
+!datasets/**/*.jpg
+datasets/**/*.cache
+# their images, labels and ground truth live in a GitHub release (scripts/get_datasets.py), not in git
+datasets/*/images/
+datasets/*/labels/
+datasets/*/gt/
 *.code-workspace
 
 # Official cell-api examples, downloaded by scripts/fetch_examples.py
