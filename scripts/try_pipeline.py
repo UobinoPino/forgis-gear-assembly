@@ -267,7 +267,7 @@ def options(argv=None):
     t.add_argument("--tilt-push", type=float, default=8.0, help="... and never more than this, N")
     t.add_argument("--tilt-in", type=float, default=6.0, help="the fingers open once it is this far down, level, mm")
     t.add_argument("--tilt-speed", type=float, default=0.004, help="the moves watched by force, m/s")
-    t.add_argument("--tilt-budget", type=int, default=200, help="at most so many moves, then out and back")
+    t.add_argument("--tilt-budget", type=int, default=400, help="at most so many moves, then out and back")
     t.add_argument("--tilt-no-ref", action="store_true", help="A's top not felt first: the photo's heights")
     t.add_argument("--tilt-manual", action="store_true", help="the moves typed (after A's top is felt): try it by hand")
     p.add_argument("--grasp-mode", choices=("force", "stepped"), default="force", help="as gear_pick_place.py")
