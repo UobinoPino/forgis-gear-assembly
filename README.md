@@ -184,15 +184,17 @@ its pegs) and what already sits on it. The kits' measures are in `forgis_team.ki
 
 ```bash
 pip install -e ".[vision]"                                     # Ultralytics (YOLO) and SciPy
-python scripts/train_yolo.py --epochs 12 --imgsz 512           # on datasets/gears_synth_v1; CPU: ~8 min an epoch
+python scripts/synth_topdown.py                                # datasets/gears_synth_v1 (needs the CAD folder)
+python scripts/train_yolo.py --data datasets/gears_synth_v1/data.yaml --epochs 12 --imgsz 512  # CPU: ~8 min an epoch
 python scripts/locate_parts.py --eval datasets/gears_synth_v1  # error in mm on the synthetic test images
 python scripts/locate_parts.py --images frames/ --imgsz 1024   # photos: overlays in runs/gears_v1/located/
 ```
 
-- `datasets/gears_synth_v1/` (in git, its README says what is in it): 1600 images with boxes and ground truth.
+- `datasets/gears_synth_v1/`: 1600 images with boxes and ground truth, the first top-down set, superseded by the
+  orthophotos (`gears_ortho_v2`) and no longer in git (its last version: commit 92234cb3).
   `python scripts/synth_topdown.py` makes them again or a new set; it needs the organisers' CAD folder (`TEAM_CAD_DIR`
   in `.env`, else `data/cad/`).
-- On a GPU (Brev): `python scripts/train_yolo.py --device 0 --epochs 100`.
+- On a GPU (Brev): `python scripts/train_yolo.py --data datasets/gears_synth_v1/data.yaml --device 0 --epochs 100`.
 - Real photos, to train on them too: `python scripts/capture_images.py` (moves nothing: Enter for each photo, saved
   with the robot's pose in `data/captures/`), then `python scripts/prelabel.py data/captures/<session> --name real_v1`
   writes `datasets/real_v1/` with the detector's boxes: correct them in CVAT, Label Studio or Roboflow, then train.

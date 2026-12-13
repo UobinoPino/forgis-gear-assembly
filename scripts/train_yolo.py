@@ -1,6 +1,6 @@
 """Train the parts detector (YOLO, Ultralytics) on the synthetic top-down images, and later on real ones too.
 
-    python scripts/train_yolo.py                                  # datasets/gears_synth_v1, 30 epochs, CPU
+    python scripts/train_yolo.py                                  # datasets/gears_ortho_v2 (synthetic orthophotos), CPU
     python scripts/train_yolo.py --epochs 12 --imgsz 512          # what the first model got on a laptop CPU
     python scripts/train_yolo.py --device 0 --epochs 100          # on a GPU (Brev)
     python scripts/train_yolo.py --data datasets/real_v1/data.yaml --model runs/gears_v1/weights/best.pt
@@ -19,7 +19,7 @@ from forgis_team.config import ROOT
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--data", default=str(ROOT / "datasets" / "gears_synth_v1" / "data.yaml"))
+    ap.add_argument("--data", default=str(ROOT / "datasets" / "gears_ortho_v2" / "data.yaml"))
     ap.add_argument("--model", default="yolo26n.pt", help="starting weights (COCO-pretrained), or a .pt to go on from")
     ap.add_argument("--epochs", type=int, default=30)
     ap.add_argument("--imgsz", type=int, default=640)
