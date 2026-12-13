@@ -116,7 +116,19 @@ def part1():  # the checks
     frame_id = int(headers.get("X-Frame-Id", -1))
     image = cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_COLOR) if status == 200 else None
     check("GET /frame gives a camera frame", status == 200 and image is not None and image.shape[:2] == (1536, 2048), status)
-    check("  with its id and source", frame_id >= 0 and headers.get("X-Frame-Source") == server.CAMERA, dict(headers))
+    check("  with its id and source", frame_id >= 0 and headers.get("X-Frame-Source", "").startswith(server.CAMERA), dict(headers))
+    flat = server.lens is not None
+    check("  undistorted with the lens calibration", headers.get("X-Frame-Undistorted") == ("1" if flat else "0"), dict(headers))
+    status, headers, _ = request(TEST + "/frame?raw=1")
+    check("GET /frame?raw=1 gives the camera's image as it is", status == 200 and headers.get("X-Frame-Undistorted") == "0", dict(headers))
+    status, headers, _ = request(TEST + "/frame")
+    frame_id = int(headers.get("X-Frame-Id", -1))  # an undistorted one again, for start below
+    if flat:  # a point of the camera's image -> undistorted (the team's Calibration) -> back: the same point
+        for w, h, u, v in ((2048, 1536, 300.0, 250.0), (2048, 1536, 1024.0, 768.0), (1024, 768, 900.0, 600.0)):
+            fu, fv = server.lens.undistort_points([[u, v]], width=w)[0]
+            back = server.to_camera_pixels(fu, fv, w, h)
+            check(f"  a click at ({fu:.0f}, {fv:.0f}) undistorted is ({u:.0f}, {v:.0f}) in the camera's image ({w} wide)",
+                  abs(back[0] - u) < 0.5 and abs(back[1] - v) < 0.5, back)
 
     # start
     status, answer = post("/command", {"command": "start", "frame_id": frame_id})
@@ -126,7 +138,12 @@ def part1():  # the checks
           and answer.get("tcp_pose") is None and answer.get("frame_size") == [2048, 1536], answer)
     status, start = post("/command", {"command": "start", "frame_id": frame_id, "plate": {"u": 1012.44, "v": 700.26}})
     check("start is published", status == 200 and events.last() == start, start)
-    check("  with the plate in pixels", start.get("plate") == {"u": 1012.4, "v": 700.3}, start.get("plate"))
+    if flat:
+        cu, cv = server.to_camera_pixels(1012.44, 700.26, 2048, 1536)
+        check("  with the plate in the camera's pixels, and as clicked", start.get("plate") == {"u": round(cu, 1), "v": round(cv, 1)}
+              and start.get("plate_undistorted") == {"u": 1012.4, "v": 700.3}, start)
+    else:
+        check("  with the plate in pixels", start.get("plate") == {"u": 1012.4, "v": 700.3}, start.get("plate"))
     check("  the frame size, camera and pose", start.get("frame_size") == [2048, 1536] and start.get("camera") == server.CAMERA
           and start.get("tcp_pose") == POSE, start)
     check("start does not stop the robot", fake.stops == 0, fake.stops)
@@ -149,7 +166,9 @@ def part1():  # the checks
     good = [{"signal": "planet", "state": "placing"}, {"signal": "planet", "state": "placed", "note": "planet 1 seated"},
             {"signal": "sun", "state": "placing"}, {"signal": "sun", "state": "placed"},
             {"signal": "ring", "state": "placing"}, {"signal": "ring", "state": "placed"},
-            {"signal": "wrench", "fz": -6.5, "tz": 0.12}, {"signal": "start_picking"}, {"signal": "successful"}]
+            {"signal": "wrench", "fz": -6.5, "tz": 0.12}, {"signal": "start_picking"}, {"signal": "successful"},
+            {"signal": "kit", "colour": "green", "kit": 140, "note": "next kit"}, {"signal": "kit", "colour": "yellow"},
+            {"signal": "end", "note": "the time is over"}]
     for signal in good:
         status, answer = post("/signal", signal)
         got = events.last(0.3)
@@ -157,7 +176,8 @@ def part1():  # the checks
         check(f"signal {json.dumps(signal)} is passed on", status == 200 and same, (status, got))
     before = len(events.messages)
     bad = [{"signal": "planet", "state": "flying"}, {"signal": "planet"}, {"signal": "wrench", "fz": 1},
-           {"signal": "wrench", "fz": "x", "tz": 0}, {"signal": "gear"}, {}]
+           {"signal": "wrench", "fz": "x", "tz": 0}, {"signal": "gear"}, {},
+           {"signal": "kit"}, {"signal": "kit", "colour": ""}, {"signal": "kit", "colour": "green", "kit": "big"}]
     for signal in bad:
         check(f"bad signal {json.dumps(signal)} is refused", post("/signal", signal)[0] == 400)
     check("  and none of them is passed on", len(events.messages) == before, events.messages[before:])
@@ -174,7 +194,7 @@ def part1():  # the checks
         frames, server.FRAMES = server.FRAMES, saved
         status, headers, _ = request(TEST + "/frame")
         check("without the camera, /frame gives the newest saved frame", status == 200
-              and headers.get("X-Frame-Source") == "saved frame 007.jpg", (status, headers.get("X-Frame-Source")))
+              and headers.get("X-Frame-Source", "").startswith("saved frame 007.jpg"), (status, headers.get("X-Frame-Source")))
         server.FRAMES = frames
     fake.broken = False
     server.cell_down_until = 0.0
@@ -206,7 +226,8 @@ def part1():  # the checks
     later(3.0, "resume")
     later(5.3, "stop")
     got = hmi.wait_for_start()
-    check("hmi.wait_for_start() returns the start message", got["plate"] == {"u": 10, "v": 20}, got)
+    clicked = got.get("plate_undistorted", got["plate"])  # (the undistorted view's click; plate: the camera's pixel)
+    check("hmi.wait_for_start() returns the start message", clicked == {"u": 10, "v": 20}, got)
     try:
         hmi.move(move, "A")
         hmi.move(move, "B")
@@ -240,6 +261,79 @@ def part1():  # the checks
         call(*args)
         got = events.last(0.3)
         check(f"hmi.{call.__name__}{args} reaches the page", got is not None and got.get("signal") in ("sun", "start_picking", "successful", "wrench"), got)
+    for call, args, kind in ((hmi.kit, ("green", 140), "kit"), (hmi.end, ("done",), "end")):
+        call(*args)
+        got = events.last(0.3)
+        check(f"hmi.{call.__name__}{args} reaches the page", got is not None and got.get("signal") == kind, got)
+
+    # the automatic run's cell (scripts/assembly/hmi_link.py's HmiCell): try_pipeline.py --demo
+    print("--- try_pipeline.py --demo's cell (about 8 s) ---")
+    import sys
+
+    sys.path[:0] = [str(server.REPO / "scripts"), str(server.REPO / "src")]
+    from assembly.hmi_link import HmiCell
+
+    class MovingCell:  # a 1.5 s move_l that ends with a CellError when the arm is stopped (by the server or itself)
+        def __init__(self):
+            self.log = []
+
+        def move_l(self, pose, speed=0.0):
+            fake.stopped.clear()
+            self.log.append(f"{pose} begun")
+            for _ in range(15):
+                time.sleep(0.1)
+                if fake.stopped.is_set():
+                    self.log.append(f"{pose} interrupted")
+                    raise CellError("aborted: the arm stopped")
+            self.log.append(f"{pose} done")
+
+        def gripper_move(self, width, force):
+            self.log.append(f"gripper {width}")
+
+        def stop(self):
+            return fake.stop()
+
+        def state(self):
+            return {"mode": "ready"}
+
+    moving = MovingCell()
+    cell = HmiCell(moving, hmi)
+    resumed = []
+    hmi.on_resume.append(resumed.append)
+    later(0.3, "start", frame_id=frame_id, plate={"u": 1, "v": 1})
+    hmi.wait_for_start()
+    check("the HmiCell passes other calls through", cell.state() == {"mode": "ready"})
+    later(0.5, "pause")
+    later(1.5, "resume")
+    cell.move_l("A")
+    check("pause cuts a move short; after Start it is made again", moving.log == ["A begun", "A interrupted", "A begun", "A done"], moving.log)
+    check("  and the pause's length is passed on (the run's time limit)", len(resumed) == 1 and 0.7 < resumed[0] < 1.5, resumed)
+    moving.log.clear()
+    threading.Timer(0.4, cell.stop).start()  # the run's own stop (a force descent found its contact)
+    try:
+        cell.move_l("B")
+        check("the run's own stop is raised to it, not made again", False, moving.log)
+    except CellError:
+        check("the run's own stop is raised to it, not made again", moving.log == ["B begun", "B interrupted"], moving.log)
+    post("/command", {"command": "pause"})
+    time.sleep(0.3)
+    later(0.8, "resume")
+    began = time.monotonic()
+    cell.gripper_move(0.01, 15.0)
+    check("no gripper action begins while paused", time.monotonic() - began > 0.6, time.monotonic() - began)
+    later(0.5, "stop")
+    try:
+        cell.move_l("C")
+        check("stop cuts the move short and raises Stopped", False, moving.log)
+    except Stopped:
+        check("stop cuts the move short and raises Stopped", moving.log[-2:] == ["C begun", "C interrupted"], moving.log)
+    try:
+        try:
+            cell.move_l("D")
+        except Exception:  # noqa: BLE001 (a robot policy's catch-all must not swallow Stop)
+            check("Stopped passes through code that catches every Exception", False, "caught as an Exception")
+    except Stopped:
+        check("Stopped passes through code that catches every Exception", True)
 
 
 

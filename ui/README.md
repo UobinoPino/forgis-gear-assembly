@@ -28,6 +28,12 @@ camera panel's title. The camera is set by `CAMERA = "cam2"` and the port by `PO
 `server.py`. The server only listens on this computer (`127.0.0.1`); for a robot task on another computer,
 change it to `0.0.0.0` on the last line of `server.py`.
 
+The camera panel shows the image **undistorted** with the camera's fisheye calibration (`calibration/cam2/`, the
+same as `Calibration.undistort_image`): straight edges look straight, the far corners of the view are cut off.
+`/frame?raw=1` gives the camera's image as it is. Without a calibration, the image is shown as it is. The plate
+clicked in the undistorted view is sent in the `start` message converted back to the camera's own pixels (`plate`,
+as before), with the click itself as `plate_undistorted`.
+
 ## Using the page
 
 1. The camera panel shows the live image. **Click the assembly plate**: the frame freezes and an orange marker
@@ -76,10 +82,31 @@ The robot task sends signals as JSON to `POST http://127.0.0.1:8000/signal`. Any
 | force / torque | `{"signal": "wrench", "fz": -6.5, "tz": 0.12}` | the chart: Fz in N, Tz in Nm, last 30 s |
 | attempt | `{"signal": "start_picking"}` | Today's run: picking attempts + 1 |
 | success | `{"signal": "successful"}` | Today's run: planets + sun succeeded + 1 |
+| kit | `{"signal": "kit", "colour": "green", "kit": 140}` | a new kit begins: the steps and the twin start from nothing (Today's run is kept); starts a run on the page if none is running |
+| end | `{"signal": "end", "note": "the time is over"}` | the task's run is over: the run ends on the page and the certificate says what was placed |
 
-- planet, sun and ring may carry `"note": "text"`, shown under the step.
+- planet, sun, ring, kit and end may carry `"note": "text"`, shown under the step (or in the status line).
 - planet, sun and ring count only after Start was pressed; wrench, start_picking and successful always count.
 - The counts and the run live in the page: reloading the page resets them.
+
+## The demonstration: `try_pipeline.py --demo`
+
+1. `python ui/server.py`, and open http://127.0.0.1:8000/.
+2. `python scripts/try_pipeline.py --demo`. It prints `Waiting for Start on the HMI page`.
+3. On the page, click the plate (the page asks for it; the run finds the carriers itself) and press **Start**. Pressing
+   Start replaces the "yes" at the keyboard: someone must be at the emergency stop.
+4. **Pause** stops the arm at once; no new move or gripper action begins. **Start** continues: the move that was cut
+   short is made again to the same target, so the step goes on where it was. The pause does not count against the
+   10 minutes. **Stop** stops the arm and ends the run (the fingers stay as they are: a part held stays held).
+
+The page shows: the kit being worked on (yellow, then green: each kit starts the steps again and gets its own
+certificate when its ring is placed), the part being placed with what the run is doing as its note, each part in
+place (from the step itself or from the next photo), a failed try with why, the attempts and successes (planets and
+sun), the wrist's Fz and Tz four times a second, and how the run ended.
+
+`--demo --no-hmi` runs it without the page, as before; `--auto ... --hmi [URL]` uses the page for any automatic run.
+The link is `scripts/assembly/hmi_link.py`. A protective stop is still asked about at the keyboard
+(unless `--auto-recover`).
 
 ## In the robot task
 
@@ -116,6 +143,11 @@ while True:
 | `hmi.signal(part, state, note="")` | `part` `"planet"`, `"sun"` or `"ring"`; `state` `"placing"` or `"placed"` |
 | `hmi.start_picking()`, `hmi.successful()` | the attempt and success counts |
 | `hmi.wrench(fz, tz)` | a force and torque reading for the chart |
+| `hmi.kit(colour, size=None, note="")`, `hmi.end(note="")` | a new kit begins; the run is over |
+| `hmi.interrupted(timeout=0)` | True if Pause or Stop was pressed (why a move just ended) |
+| `hmi.on_resume` | a list of functions called with the pause's length (s) when Start continues |
+
+`Stopped` is a `BaseException`, like `KeyboardInterrupt`: code that catches every `Exception` does not swallow it.
 
 Pause and Stop stop the arm, not a gripper action already running: call `hmi.checkpoint()` before gripper calls.
 A robot error that is not from Pause or Stop (a protective stop, for instance) is raised as it is.
@@ -139,7 +171,7 @@ for line in requests.get("http://127.0.0.1:8000/events", stream=True).iter_lines
 | Endpoint | |
 |---|---|
 | `GET /` | the page |
-| `GET /frame` | a new camera frame (JPEG); headers `X-Frame-Id`, `X-Frame-Source` |
+| `GET /frame` | a new camera frame (JPEG), undistorted (`?raw=1`: as the camera gives it); headers `X-Frame-Id`, `X-Frame-Source`, `X-Frame-Undistorted` |
 | `POST /command` | `start`, `pause`, `resume`, `stop` (from the page) |
 | `POST /signal` | the signals above (from the robot task) |
 | `GET /events` | every command and signal as a Server-Sent Events stream, one JSON message per `data:` line |

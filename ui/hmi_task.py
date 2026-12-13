@@ -35,8 +35,9 @@ import urllib.request
 from cell_api import CellError
 
 
-class Stopped(Exception):
-    """Stop was pressed: leave the task."""
+class Stopped(BaseException):
+    """Stop was pressed: leave the task. A BaseException (as KeyboardInterrupt), so that code catching every
+    Exception on its way (a robot policy's own error handling) does not turn it into an ordinary error."""
 
 
 class Hmi:
@@ -45,6 +46,9 @@ class Hmi:
         self.state = "idle"  # idle, running, paused, stopped
         self.start_message = None
         self.changed = threading.Condition()
+        self.paused_at = None  # (time.monotonic) when the pause running began
+        self.paused_total = 0.0  # s spent paused since this Hmi was made
+        self.on_resume = []  # called with the pause's length, s, when Start continues after Pause
         threading.Thread(target=self._listen, daemon=True).start()
 
     def _listen(self):
@@ -62,12 +66,22 @@ class Hmi:
         state = {"start": "running", "resume": "running", "pause": "paused", "stop": "stopped"}.get(message.get("command"))
         if state is None:
             return
+        paused_for = None
         with self.changed:
             if message["command"] == "start":
                 self.start_message = message
+            if state == "paused" and self.paused_at is None:
+                self.paused_at = time.monotonic()
+            elif state != "paused" and self.paused_at is not None:
+                paused_for = time.monotonic() - self.paused_at
+                self.paused_total += paused_for
+                self.paused_at = None
             self.state = state
             self.changed.notify_all()
         print("HMI:", message["command"])
+        if paused_for is not None and state == "running":
+            for call in self.on_resume:
+                call(paused_for)
 
     def wait_for_start(self):
         """Blocks until Start is pressed; the start message (plate position, frame size, tcp_pose)."""
@@ -83,6 +97,11 @@ class Hmi:
             if self.state == "stopped":
                 raise Stopped()
 
+    def interrupted(self, timeout=0.0):
+        """True if Pause or Stop was pressed (waiting up to timeout s for it): why a move just ended."""
+        with self.changed:
+            return self.changed.wait_for(lambda: self.state in ("paused", "stopped"), timeout=timeout)
+
     def move(self, motion, *args, **kwargs):
         """motion(*args, **kwargs), e.g. hmi.move(cell.move_l, pose, speed=0.1); made again after a pause."""
         while True:
@@ -91,10 +110,8 @@ class Hmi:
                 return motion(*args, **kwargs)
             except CellError:
                 # stopped by Pause or Stop? The command reaches us before the arm stops; give it a moment anyway
-                with self.changed:
-                    self.changed.wait_for(lambda: self.state in ("paused", "stopped"), timeout=1.0)
-                    if self.state not in ("paused", "stopped"):
-                        raise  # a real error, not the HMI
+                if not self.interrupted(timeout=1.0):
+                    raise  # a real error, not the HMI
                 # loop: checkpoint() waits for Start (then the move is made again) or raises Stopped
 
     def signal(self, part, state, note=""):
@@ -112,6 +129,14 @@ class Hmi:
     def wrench(self, fz, tz):
         """Sends a force (N) and torque (Nm) reading to the page's chart."""
         self._post({"signal": "wrench", "fz": fz, "tz": tz})
+
+    def kit(self, colour, size=None, note=""):
+        """Tells the page a new kit begins (its steps start again from nothing): colour, size (130, 140, ...)."""
+        self._post({"signal": "kit", "colour": colour, "kit": size, "note": note})
+
+    def end(self, note=""):
+        """Tells the page the task's run is over (and why), whatever is placed."""
+        self._post({"signal": "end", "note": note})
 
     def _post(self, message):
         request = urllib.request.Request(self.url + "/signal", json.dumps(message).encode(), method="POST")

@@ -78,6 +78,25 @@
   .msgs th, .msgs td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
   .msgs th { color: var(--muted); font-weight: 600; }
   code { font-family: Consolas, monospace; font-size: 12px; color: #ffd0b0; }
+
+  .story { display: grid; grid-template-columns: repeat(auto-fit, minmax(560px, 1fr)); gap: 12px; margin-top: 8px; }
+  .card { background: #2c2c2c; border: 1px solid var(--line); border-left: 4px solid var(--orange);
+          display: flex; align-items: center; }
+  .card .media { display: flex; gap: 4px; background: #111; height: 240px; flex: none; width: 150px; }
+  .card.wide .media { width: 340px; }
+  .card .body { flex: 1; padding: 12px 20px; font-size: 14px; }
+  .card .media > * { flex: 1; min-width: 0; position: relative; display: block; }
+  .card .media img, .card .media video { width: 100%; height: 100%; object-fit: contain; display: block; }
+  .card .media span { position: absolute; left: 6px; top: 6px; background: rgba(0,0,0,.7); padding: 1px 7px;
+                      font-size: 11px; font-weight: 600; }
+  .card .media span.win { background: var(--green); color: #1c1c1c; }
+  .card h3 { margin: 0 0 8px; font-size: 16px; }
+  .card h3 small { color: var(--orange); font-weight: 700; margin-right: 6px; }
+  .card ul { margin: 0; padding-left: 16px; color: var(--muted); }
+  .card li { margin-bottom: 3px; }
+  .card li b { color: var(--text); font-weight: 600; }
+  @media (max-width: 800px) { .card { flex-direction: column; align-items: stretch; }
+                              .card .media, .card.wide .media { width: auto; } }
 </style>
 </head>
 <body>
@@ -138,6 +157,65 @@
 
 <main id="tabFlow" hidden>
   <section class="panel">
+    <h2>How we built it</h2>
+    <div class="story">
+      <div class="card">
+        <div class="media"><a href="material/gear_picking.mp4" target="_blank"><img src="material/pick_gear.gif" alt="Gripper picks a gear from inside its bore"></a></div>
+        <div class="body">
+          <h3><small>1</small>Grasp: from the inside</h3>
+          <ul>
+            <li>Fingers go <b>into the gear's bore</b>, then <b>open</b> to hold it</li>
+            <li>No space needed around the gear; it centres itself</li>
+          </ul>
+        </div>
+      </div>
+      <div class="card wide">
+        <div class="media">
+          <a href="material/001_sam3.png" target="_blank"><img src="material/001_sam3.png" alt="SAM3 detections" loading="lazy"><span>SAM3</span></a>
+          <a href="material/1_yolo_detections%20(1).png" target="_blank"><img src="material/1_yolo_detections%20(1).png" alt="YOLO detections" loading="lazy"><span class="win">YOLO ✓</span></a>
+        </div>
+        <div class="body">
+          <h3><small>2</small>Localization: SAM3 vs YOLO</h3>
+          <ul>
+            <li><b>YOLO chosen</b>: much faster at finding and recognizing the parts</li>
+            <li>Finds gear · peg · carrier · ring on the top-down view; colour gives the kit</li>
+          </ul>
+        </div>
+      </div>
+      <div class="card">
+        <div class="media"><video src="material/placing_planetGear.mp4" autoplay muted loop playsinline></video></div>
+        <div class="body">
+          <h3><small>3</small>Planet gears</h3>
+          <ul>
+            <li>Same inside grip, lowered onto a free peg</li>
+            <li>Force sensor stops the arm on contact</li>
+          </ul>
+        </div>
+      </div>
+      <div class="card">
+        <div class="media"><video src="material/placing_sunGear.mp4" autoplay muted loop playsinline preload="metadata"></video></div>
+        <div class="body">
+          <h3><small>4</small>Sun gear</h3>
+          <ul>
+            <li><b>First</b>: above the hole, rotate slowly until the teeth mesh</li>
+            <li><b>Then</b>: RL policies learn a smarter insertion</li>
+          </ul>
+        </div>
+      </div>
+      <div class="card">
+        <div class="media"><video src="material/ringGear_placement.mp4" poster="material/placing_ringGear.jpg" autoplay muted loop playsinline></video></div>
+        <div class="body">
+          <h3><small>5</small>Ring gear</h3>
+          <ul>
+            <li>Must mesh with <b>4 planets at once</b></li>
+            <li><b>Several RL policies</b> tested</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel">
     <h2>How the system works: data flow</h2>
     <p class="note">Orange: commands from the operator. Green: signals back to the page. Red: the arm is stopped. Grey: images, poses and results.</p>
     <svg viewBox="0 0 1000 470" class="flow">
@@ -150,8 +228,8 @@
       <g class="node"><rect x="30" y="30" width="190" height="76"/><text x="125" y="62">Wrist camera cam2</text><text class="sub" x="125" y="82">fisheye · 2048 × 1536</text></g>
       <g class="node hmi"><rect x="400" y="30" width="200" height="76"/><text x="500" y="62">HMI server</text><text class="sub" x="500" y="82">ui/server.py · localhost:8000</text></g>
       <g class="node hmi"><rect x="780" y="30" width="190" height="76"/><text x="875" y="62">HMI page (this browser)</text><text class="sub" x="875" y="82">select plate · Start · Pause · Stop</text></g>
-      <g class="node"><rect x="400" y="270" width="200" height="90"/><text x="500" y="302">Robot task</text><text class="sub" x="500" y="322">your task script</text><text class="sub" x="500" y="340">+ ui/hmi_task.py</text></g>
-      <g class="node"><rect x="30" y="270" width="190" height="90"/><text x="125" y="320">Localization</text></g>
+      <g class="node"><rect x="400" y="270" width="200" height="90"/><text x="500" y="302">Robot task</text><text class="sub" x="500" y="322">try_pipeline.py --demo</text><text class="sub" x="500" y="340">assembly/hmi_link.py + hmi_task.py</text></g>
+      <g class="node"><rect x="30" y="270" width="190" height="90"/><text x="125" y="302">Localization</text><text class="sub" x="125" y="322">YOLO on the orthophoto</text><text class="sub" x="125" y="340">forgis_team.world</text></g>
       <g class="node"><rect x="30" y="400" width="190" height="52"/><text x="125" y="422">Calibration</text><text class="sub" x="125" y="440">fisheye K, D · hand-eye</text></g>
       <g class="node"><rect x="780" y="270" width="190" height="90"/><text x="875" y="302">Cell API → UR12e</text><text class="sub" x="875" y="322">Robotiq 2F-140 gripper</text><text class="sub" x="875" y="340">cameras · force sensor</text></g>
 
@@ -168,20 +246,20 @@
       <text class="lbl end" x="462" y="203">pause · resume · stop</text>
       <line class="sig" x1="530" y1="268" x2="530" y2="108"/>
       <text class="lbl start" x="538" y="160">POST /signal:</text><text class="lbl start" x="538" y="175">planet · sun · ring</text>
-      <text class="lbl start" x="538" y="190">wrench (Fz, Tz)</text><text class="lbl start" x="538" y="205">start_picking · successful</text>
+      <text class="lbl start" x="538" y="190">wrench (Fz, Tz) · kit · end</text><text class="lbl start" x="538" y="205">start_picking · successful</text>
 
       <path class="stop" d="M600 100 Q880 112 880 268"/>
       <text class="lbl end" x="842" y="205">pause / stop</text><text class="lbl end" x="842" y="220">→ cell.stop()</text>
 
       <line class="cmd" x1="600" y1="295" x2="778" y2="295"/>
-      <text class="lbl" x="689" y="286">moves through hmi.move()</text>
+      <text class="lbl" x="689" y="286">moves through HmiCell</text>
       <line class="data" x1="778" y1="335" x2="602" y2="335"/>
       <text class="lbl" x="689" y="352">tcp_pose · wrench · images</text>
 
       <line class="data" x1="400" y1="295" x2="222" y2="295"/>
       <text class="lbl" x="311" y="286">frame + tcp_pose</text>
       <line class="data" x1="222" y1="335" x2="398" y2="335"/>
-      <text class="lbl" x="311" y="352">object positions</text>
+      <text class="lbl" x="311" y="352">parts in the base frame</text>
 
       <line class="data" x1="125" y1="398" x2="125" y2="362"/>
       <text class="lbl start" x="133" y="385">K, D, hand-eye</text>
@@ -189,29 +267,83 @@
   </section>
 
   <section class="panel">
-    <h2>Task pipeline and control policy</h2>
-    <svg viewBox="0 0 1000 260" class="flow">
-      <g class="node"><rect x="20" y="30" width="122" height="70"/><text x="81" y="60">Wait for Start</text><text class="sub" x="81" y="80">wait_for_start()</text></g>
-      <g class="node hmi"><rect x="160" y="30" width="122" height="70"/><text x="221" y="60">Plate selected</text><text class="sub" x="221" y="80">u, v · tcp_pose</text></g>
-      <g class="node"><rect x="300" y="30" width="122" height="70"/><text x="361" y="60">Localize</text><text class="sub" x="361" y="80">find the parts</text></g>
-      <g class="node"><rect x="434" y="30" width="134" height="70"/><text x="501" y="56">Planets × 4</text><text class="sub" x="501" y="74">start_picking → placing</text><text class="sub" x="501" y="89">placed → successful</text></g>
-      <g class="node"><rect x="580" y="30" width="122" height="70"/><text x="641" y="60">Sun</text><text class="sub" x="641" y="80">placing → placed</text></g>
-      <g class="node"><rect x="720" y="30" width="122" height="70"/><text x="781" y="60">Ring gear</text><text class="sub" x="781" y="80">placed ends the run</text></g>
-      <g class="node done"><rect x="860" y="30" width="122" height="70"/><text x="921" y="60">Done</text><text class="sub" x="921" y="80">test certificate</text></g>
-      <line class="data" x1="142" y1="65" x2="158" y2="65"/><line class="data" x1="282" y1="65" x2="298" y2="65"/>
-      <line class="data" x1="422" y1="65" x2="432" y2="65"/><line class="data" x1="568" y1="65" x2="578" y2="65"/>
-      <line class="data" x1="702" y1="65" x2="718" y2="65"/><line class="data" x1="842" y1="65" x2="858" y2="65"/>
-      <path class="data" d="M480 30 Q501 6 522 30"/><text class="lbl" x="501" y="14">repeat</text>
-      <path class="data" d="M921 100 L921 116 L81 116 L81 102"/><text class="lbl" x="501" y="111">next run</text>
+    <h2>Task pipeline: scripts/try_pipeline.py --demo</h2>
+    <p class="note">One loop per step: a photo, the parts found in it, the next step chosen, the part moved; then a new photo. The yellow kit, then the green one, in at most 10 minutes. Green text: signals sent to this page.</p>
+    <svg viewBox="0 0 1000 600" class="flow">
+      <!-- row 1: perception -->
+      <g class="node hmi"><rect x="20" y="50" width="180" height="150"/><text x="110" y="74">Start on the page</text>
+        <text class="sub" x="110" y="96">Start = someone is at the</text><text class="sub" x="110" y="112">emergency stop</text>
+        <text class="sub" x="110" y="136">kits: yellow, then green</text><text class="sub" x="110" y="152">10 min, pauses not counted</text>
+        <text class="sub" x="110" y="176">assembly/hmi_link.py</text></g>
+      <g class="node"><rect x="215" y="50" width="180" height="150"/><text x="305" y="74">Photo at rest</text>
+        <text class="sub" x="305" y="96">wrist camera cam2, fisheye</text><text class="sub" x="305" y="112">2048 × 1536 + the tcp_pose</text>
+        <text class="sub" x="305" y="136">two frames 0.4 s apart must</text><text class="sub" x="305" y="152">match: the arm is still</text>
+        <text class="sub" x="305" y="176">vision.photo()</text></g>
+      <g class="node"><rect x="410" y="50" width="180" height="150"/><text x="500" y="74">Orthophoto</text>
+        <text class="sub" x="500" y="96">fisheye K, D + hand-eye:</text><text class="sub" x="500" y="112">the photo rectified onto</text>
+        <text class="sub" x="500" y="128">the table plane, 1 px = 1 mm</text><text class="sub" x="500" y="152">lens and perspective gone</text>
+        <text class="sub" x="500" y="176">forgis_team.ortho</text></g>
+      <g class="node"><rect x="605" y="50" width="180" height="150"/><text x="695" y="74">YOLO detection</text>
+        <text class="sub" x="695" y="96">Ultralytics YOLO on the</text><text class="sub" x="695" y="112">orthophoto (gears_ortho_v5)</text>
+        <text class="sub" x="695" y="128">1216 px, confidence ≥ 0.35</text><text class="sub" x="695" y="152">gear · peg · carrier · ring</text>
+        <text class="sub" x="695" y="176">forgis_team.parts</text></g>
+      <g class="node"><rect x="800" y="50" width="180" height="150"/><text x="890" y="74">Localization (3D)</text>
+        <text class="sub" x="890" y="96">box → the part's axis and</text><text class="sub" x="890" y="112">top in the robot base frame</text>
+        <text class="sub" x="890" y="128">(parallax by part height)</text><text class="sub" x="890" y="144">colour → kit; carrier axis,</text>
+        <text class="sub" x="890" y="160">turn and bare pegs fitted</text><text class="sub" x="890" y="182">forgis_team.world</text></g>
+      <line class="data" x1="200" y1="125" x2="213" y2="125"/><line class="data" x1="395" y1="125" x2="408" y2="125"/>
+      <line class="data" x1="590" y1="125" x2="603" y2="125"/><line class="data" x1="785" y1="125" x2="798" y2="125"/>
+      <text class="lbl" x="500" y="40">image → table view → boxes → parts in metres</text>
 
-      <g class="node pause"><rect x="20" y="140" width="962" height="46"/></g>
-      <text class="lbl start strong" x="36" y="168">Pause</text>
-      <text class="lbl start" x="110" y="160">the server stops the arm (cell.stop()); the move running ends, the task stays in its pipeline and waits in hmi.move() / hmi.checkpoint().</text>
-      <text class="lbl start" x="110" y="176">Start again: the interrupted move is made again to the same target, and the task goes on where it was.</text>
-      <g class="node stopbox"><rect x="20" y="198" width="962" height="46"/></g>
-      <text class="lbl start strong" x="36" y="226">Stop</text>
-      <text class="lbl start" x="110" y="218">the server stops the arm (cell.stop()); hmi.move() / hmi.checkpoint() raise Stopped and the task leaves its pipeline,</text>
-      <text class="lbl start" x="110" y="234">back to "Wait for Start". The page clears its steps. A real robot error (e.g. protective stop) is raised as an error, not a pause.</text>
+      <path class="data" d="M890 200 L890 222 L110 222 L110 248"/>
+      <text class="lbl" x="660" y="216">parts: x, y, top z, kit, colour, role (loose / on a carrier)</text>
+
+      <!-- row 2: decision and action -->
+      <g class="node"><rect x="20" y="250" width="180" height="150"/><text x="110" y="274">Choose next step</text>
+        <text class="sub" x="110" y="296">per kit, in order:</text><text class="sub" x="110" y="312">4 planets → sun → ring</text>
+        <text class="sub" x="110" y="328">nearest loose gear of its</text><text class="sub" x="110" y="344">colour onto a bare peg</text>
+        <text class="sub" x="110" y="360">3 tries, no change: kit left</text><text class="sub" x="110" y="382">assembly/auto.py</text></g>
+      <g class="node"><rect x="215" y="250" width="180" height="150"/><text x="305" y="274">Close look</text>
+        <text class="sub" x="305" y="296">2nd photo straight above</text><text class="sub" x="305" y="312">the carrier or the ring:</text>
+        <text class="sub" x="305" y="328">near, no slant; YOLO again</text><text class="sub" x="305" y="344">used if within 12 mm and</text>
+        <text class="sub" x="305" y="360">two photos agree</text><text class="sub" x="305" y="382">vision.close_look()</text></g>
+      <g class="node"><rect x="410" y="250" width="180" height="150"/><text x="500" y="274">Planet / sun</text>
+        <text class="sub" x="500" y="296">inside-out grasp: closed</text><text class="sub" x="500" y="312">fingers into the bore, down</text>
+        <text class="sub" x="500" y="328">until |ΔFz| ≥ 6 N, opened</text><text class="sub" x="500" y="344">until held · placed by force</text>
+        <text class="sub" x="500" y="360">sun: let go, push, turn ±3°</text><text class="sub" x="500" y="382">assembly/gears.py</text></g>
+      <g class="node"><rect x="605" y="250" width="180" height="150"/><text x="695" y="274">Ring gear</text>
+        <text class="sub" x="695" y="296">taken by its wall: one</text><text class="sub" x="695" y="312">finger in, one outside</text>
+        <text class="sub" x="695" y="328">placed by touch: tilted onto</text><text class="sub" x="695" y="344">the planets, it finds the</text>
+        <text class="sub" x="695" y="360">carrier's axis, then down</text><text class="sub" x="695" y="382">assembly/ring.py</text></g>
+      <g class="node done"><rect x="800" y="250" width="180" height="150"/><text x="890" y="274">Result → page</text>
+        <text class="sub" x="890" y="296">the step says how it ended;</text><text class="sub" x="890" y="312">the next photo confirms</text>
+        <text class="sub" x="890" y="328">what is in place</text><text class="sub" x="890" y="352">ends: every kit complete,</text>
+        <text class="sub" x="890" y="368">time over, or Stop</text></g>
+      <line class="data" x1="200" y1="325" x2="213" y2="325"/>
+      <line class="data" x1="395" y1="325" x2="408" y2="325"/>
+      <path class="data" d="M305 250 L305 238 L695 238 L695 248"/><text class="lbl" x="500" y="234">a ring</text>
+      <path class="data" d="M500 400 L500 414 L870 414 L870 402"/><text class="lbl" x="685" y="430">a planet or the sun</text>
+      <line class="data" x1="785" y1="325" x2="798" y2="325"/>
+
+      <path class="data" d="M950 400 L950 462 L207 462 L207 170 L213 170"/>
+      <text class="lbl" x="580" y="456">next photo (next step)</text>
+
+      <text class="lbl" x="110" y="436" style="fill: var(--green)">kit · start_picking</text>
+      <text class="lbl" x="110" y="450" style="fill: var(--green)">planet / sun / ring: placing</text>
+      <text class="lbl" x="305" y="436" style="fill: var(--green)">wrench Fz, Tz</text>
+      <text class="lbl" x="305" y="450" style="fill: var(--green)">4 times a second, all run</text>
+      <text class="lbl" x="890" y="436" style="fill: var(--green)">placed · successful</text>
+      <text class="lbl" x="890" y="450" style="fill: var(--green)">end (with why)</text>
+
+      <!-- pause and stop -->
+      <g class="node pause"><rect x="20" y="480" width="962" height="46"/></g>
+      <text class="lbl start strong" x="36" y="508">Pause</text>
+      <text class="lbl start" x="110" y="500">the server stops the arm (cell.stop()). The run's robot connection (HmiCell) holds every move and gripper action until Start.</text>
+      <text class="lbl start" x="110" y="516">Start again: the move cut short is made again to the same target, so the step goes on where it was. Paused time is not counted.</text>
+      <g class="node stopbox"><rect x="20" y="536" width="962" height="46"/></g>
+      <text class="lbl start strong" x="36" y="564">Stop</text>
+      <text class="lbl start" x="110" y="556">the server stops the arm; the run ends at once (Stopped) and sends "end". The fingers stay as they are (a part held stays held).</text>
+      <text class="lbl start" x="110" y="572">A protective stop is a robot error, not a pause: it is asked about at the keyboard (or cleared with --auto-recover).</text>
     </svg>
   </section>
 
@@ -224,6 +356,8 @@
       <tr><td>task → page</td><td><code>{"signal": "planet" | "sun" | "ring", "state": "placing" | "placed", "note"}</code></td><td>steps and digital twin; ring "placed" ends the run</td></tr>
       <tr><td>task → page</td><td><code>{"signal": "wrench", "fz", "tz"}</code></td><td>force (N) and torque (Nm) chart</td></tr>
       <tr><td>task → page</td><td><code>{"signal": "start_picking"}</code> · <code>{"signal": "successful"}</code></td><td>Today's run: attempts and successes</td></tr>
+      <tr><td>task → page</td><td><code>{"signal": "kit", "colour", "kit"}</code></td><td>a new kit begins: the steps and the twin start again</td></tr>
+      <tr><td>task → page</td><td><code>{"signal": "end", "note"}</code></td><td>the run is over (all kits complete, time over, or Stop)</td></tr>
     </table>
     <p class="note">Signals go to <code>POST /signal</code>, commands to <code>POST /command</code>; everything is passed on through <code>GET /events</code>.</p>
   </section>
@@ -264,7 +398,7 @@ const ringEl = el(twin, "circle", { cx: 150, cy: 135, r: 106, fill: "none", stro
 // ---------- run state: changed only by the robot's signals ----------
 // parts: "" (waiting), "placing" or "placed"; planets counts the placed planets
 let running = false, paused = false, startTime = 0, peak = 0, runNo = 0, tries = 0, ok = 0;
-let planets = 0, planet = "", sun = "", ring = "";
+let planets = 0, planet = "", sun = "", ring = "", kitName = "";
 const notes = {};
 
 function setStep(i, state, text) {
@@ -288,7 +422,23 @@ function renderParts() {
   const parts = [`${planets} planets placed`];
   if (sun) parts.push("sun " + sun);
   if (ring) parts.push("ring gear " + ring);
+  if (kitName) parts.unshift("kit " + kitName);
   $("twinCaption").textContent = running || planets || sun || ring ? parts.join(" · ") : "ready";
+}
+
+function onKit(m) {                      // a new kit begins: its steps start from nothing (Today's run is kept)
+  planets = 0; planet = ""; sun = ""; ring = "";
+  for (const k in notes) delete notes[k];
+  kitName = m.colour + (m.kit ? " " + m.kit : "");
+  if (!running) { running = true; startTime = performance.now(); peak = 0; }
+  $("status").textContent = `kit ${kitName}` + (m.note ? `: ${m.note}` : "");
+  renderParts();
+  setButtons();
+}
+
+function onEnd(m) {                      // the task's run is over, whatever is placed
+  if (running) finish(m.note);
+  else $("status").textContent = "the task ended" + (m.note ? `: ${m.note}` : "");
 }
 
 function onPartSignal(m) {
@@ -359,24 +509,24 @@ function showStats() {
   $("ci").textContent = `95% CI: ${Math.round(lo * 100)}–${Math.round(hi * 100)}%`;
 }
 
-function finish() {
+function finish(why = "") {
   running = false;
-  const good = planets === 4 && sun === "placed";
+  const good = planets === 4 && sun === "placed" && ring === "placed";
   runNo++;
   showStats();
   const secs = Math.round((performance.now() - startTime) / 1000);
   $("last").textContent = `last run: ${Math.floor(secs / 60)} min ${secs % 60} s · peak ${peak.toFixed(1)} N`;
-  $("certTitle").textContent = `Test certificate no. ${runNo}`;
-  $("c1").textContent = `planets ${planets}/4 · sun ${sun || "not placed"} · ring gear placed`;
+  $("certTitle").textContent = `Test certificate no. ${runNo}` + (kitName ? ` · kit ${kitName}` : "");
+  $("c1").textContent = `planets ${planets}/4 · sun ${sun || "not placed"} · ring gear ${ring || "not placed"}`;
   $("c2").textContent = `peak force ${peak.toFixed(1)} N · duration ${Math.floor(secs / 60)} min ${secs % 60} s`;
   $("c3").textContent = good ? "result: passed" : "result: incomplete";
-  $("status").textContent = "run finished";
+  $("status").textContent = "run finished" + (why ? `: ${why}` : "");
   setButtons();
 }
 
 function reset() {
   running = false; paused = false; peak = 0;
-  planets = 0; planet = ""; sun = ""; ring = "";
+  planets = 0; planet = ""; sun = ""; ring = ""; kitName = "";
   for (const k in notes) delete notes[k];
   renderParts();
   setButtons();
@@ -393,6 +543,7 @@ const img = $("frame"), mark = $("mark");
 let frameId = null, plate = null, frameTimer = null;
 
 async function loadFrame() {
+  let wait = 0;                                            // the next frame at once: as fast as the cell gives them
   try {
     const r = await fetch("/frame");
     if (!r.ok) throw new Error((await r.json()).error);
@@ -402,10 +553,12 @@ async function loadFrame() {
     frameId = Number(r.headers.get("X-Frame-Id"));
     $("camTitle").textContent = "Camera · " + r.headers.get("X-Frame-Source");
     $("none").style.display = "none";
+    if ((r.headers.get("X-Frame-Source") || "").startsWith("saved frame")) wait = 1000;   // no camera: a still, not a loop
   } catch (e) {
     $("none").textContent = "no frame: " + e.message;
+    wait = 1000;                                           // no frame: try again in a second, not in a tight loop
   }
-  if (!plate) frameTimer = setTimeout(loadFrame, 1000);   // live until a plate is selected
+  if (!plate) frameTimer = setTimeout(loadFrame, wait);   // live until a plate is selected
 }
 
 function goLive() {
@@ -478,6 +631,8 @@ new EventSource("/events").onmessage = e => {
   if (m.signal === "wrench") onWrench(m);
   else if (m.signal === "start_picking") { tries++; showStats(); }   // one picking attempt
   else if (m.signal === "successful") { ok++; showStats(); }         // one attempt succeeded
+  else if (m.signal === "kit") onKit(m);                              // a new kit: its steps start again
+  else if (m.signal === "end") onEnd(m);                              // the task's run is over
   else if (m.signal) onPartSignal(m);
 };
 

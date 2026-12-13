@@ -1,6 +1,8 @@
 """Local server for the HMI page: python server.py, then open http://127.0.0.1:8000/
 
-GET  /frame    a new camera frame (JPEG). Headers: X-Frame-Id, X-Frame-Source.
+GET  /frame    a new camera frame (JPEG), undistorted with the camera's fisheye calibration (calibration/<camera>/,
+               as Calibration.undistort_image; /frame?raw=1 for the image as it is). Headers: X-Frame-Id,
+               X-Frame-Source, X-Frame-Undistorted (1 or 0).
 POST /command  {"command": "start" | "pause" | "resume" | "stop", "frame_id": ..., "plate": {"u": .., "v": ..}}
                publishes the command to every subscriber. "pause" and "stop" also stop the arm at once (cell.stop()):
                the task (see hmi_task.py) waits after "pause" and goes on after "resume"; after "stop" it exits.
@@ -11,12 +13,15 @@ POST /signal   from the robot, passed on to the page (and every /events subscrib
                  {"signal": "wrench", "fz": 6.8, "tz": 0.12}            force z in N, torque z in Nm
                  {"signal": "start_picking"}                           one more picking attempt (Today's run)
                  {"signal": "successful"}                              one more successful attempt (Today's run)
-               a part signal may carry "note": "text to show under the step".
+                 {"signal": "kit", "colour": "green", "kit": 140}     a new kit begins: its steps start from nothing
+                 {"signal": "end"}                                     the task's run is over, whatever is placed
+               a part, kit or end signal may carry "note": "text to show under the step".
 GET  /events   the published commands and signals, as a Server-Sent Events stream (one JSON message per event).
 GET  /latest   the last published command, as JSON.
 
-A start message carries the selected plate's position in image coordinates (pixels of the full-size frame),
-the frame's size, the camera and the robot's tcp_pose when the frame was taken.
+A start message carries the selected plate's position in image coordinates (pixels of the camera's own full-size
+frame, distorted as the camera sees it: the click in the undistorted view is converted back; plate_undistorted
+is the click itself), the frame's size, the camera and the robot's tcp_pose when the frame was taken.
 
 The server never moves the robot: it reads images and state, and stops the arm on pause and stop. If the cell can't be reached,
 /frame serves the newest saved frame in the repository's frames/ instead, and says so in X-Frame-Source.
@@ -48,7 +53,42 @@ except Exception as e:
     print("no cell:", type(e).__name__)
     cell = None
 
-frames = {}  # frame id -> {"size": [w, h], "tcp_pose": ..., "source": ...}; the last 50 frames
+try:  # the camera's lens (calibration/<camera>/), for the undistorted view
+    from forgis_team.calibration import Calibration
+
+    lens = Calibration.load(CAMERA)
+except Exception as e:
+    print("no lens calibration, the camera's image is shown as it is:", type(e).__name__, e)
+    lens = None
+maps = {}  # (w, h) -> (K at that size, map1, map2): the warp, made once per image size
+
+
+def lens_at(w, h):
+    """The lens's K at this image size (the cameras also give half-size images of the same view), and its warp."""
+    if (w, h) not in maps:
+        scale = w / lens.width
+        K = lens.K.copy()
+        K[:2] = (K[:2] + [[0, 0, 0.5]] * 2) * scale - [[0, 0, 0.5]] * 2  # as Calibration.undistort_image
+        m1, m2 = cv2.fisheye.initUndistortRectifyMap(K, lens.D, np.eye(3), K, (w, h), cv2.CV_16SC2)
+        maps[(w, h)] = (K, m1, m2)
+    return maps[(w, h)]
+
+
+def undistort(image):
+    """The image without the lens's distortion, same size and K (as Calibration.undistort_image, faster)."""
+    _, m1, m2 = lens_at(image.shape[1], image.shape[0])
+    return cv2.remap(image, m1, m2, cv2.INTER_LINEAR)
+
+
+def to_camera_pixels(u, v, w, h):
+    """A pixel of the undistorted image as the same point's pixel in the camera's own image."""
+    K, _, _ = lens_at(w, h)
+    x, y = (u - K[0, 2]) / K[0, 0], (v - K[1, 2]) / K[1, 1]
+    p = cv2.fisheye.distortPoints(np.array([[[x, y]]], np.float64), K, lens.D)[0, 0]
+    return float(p[0]), float(p[1])
+
+
+frames = {}  # frame id -> {"size": [w, h], "tcp_pose": ..., "source": ..., "undistorted": bool}; the last 500
 next_id = 0
 subscribers = []  # one queue per /events connection
 latest = None
@@ -114,6 +154,14 @@ def check_signal(body):
         return {"signal": kind, "time": time.time()}
     if kind in ("planet", "sun", "ring") and body.get("state") in ("placing", "placed"):
         return {"signal": kind, "state": body["state"], "note": str(body.get("note", "")), "time": time.time()}
+    if kind == "kit" and isinstance(body.get("colour"), str) and body["colour"]:
+        size = body.get("kit")
+        if size is not None and not isinstance(size, int):
+            return None
+        return {"signal": "kit", "colour": body["colour"], "kit": size, "note": str(body.get("note", "")),
+                "time": time.time()}
+    if kind == "end":
+        return {"signal": "end", "note": str(body.get("note", "")), "time": time.time()}
     return None
 
 
@@ -136,17 +184,22 @@ class Handler(SimpleHTTPRequestHandler):
             if jpeg is None:
                 return self.send_json({"error": "no camera and no saved frame"}, 503)
             image = cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_COLOR)
+            flat = lens is not None and "raw=1" not in self.path  # /frame?raw=1: the camera's image as it is
+            if flat:
+                jpeg = cv2.imencode(".jpg", undistort(image), [cv2.IMWRITE_JPEG_QUALITY, 90])[1].tobytes()
             with lock:
                 fid = next_id
                 next_id += 1
-                frames[fid] = {"size": [image.shape[1], image.shape[0]], "tcp_pose": pose, "source": source}
+                frames[fid] = {"size": [image.shape[1], image.shape[0]], "tcp_pose": pose, "source": source,
+                               "undistorted": flat}
                 frames.pop(fid - 500, None)
             self.send_response(200)
             self.send_header("Content-Type", "image/jpeg")
             self.send_header("Content-Length", str(len(jpeg)))
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Frame-Id", str(fid))
-            self.send_header("X-Frame-Source", source)
+            self.send_header("X-Frame-Source", source + (" (undistorted)" if flat else ""))
+            self.send_header("X-Frame-Undistorted", "1" if flat else "0")
             self.end_headers()
             self.wfile.write(jpeg)
         elif self.path == "/latest":
@@ -198,8 +251,12 @@ class Handler(SimpleHTTPRequestHandler):
             # a frame from before a restart of the server is not known any more: its pose is then unknown (None)
             frame = frames.get(body.get("frame_id")) or {"source": "frame not known to the server", "tcp_pose": None,
                                                          "size": body.get("frame_size")}
+            u, v = plate["u"], plate["v"]
+            if frame.get("undistorted"):  # clicked in the undistorted view: the camera's own pixel, as before
+                message["plate_undistorted"] = {"u": round(u, 1), "v": round(v, 1)}
+                u, v = to_camera_pixels(u, v, *frame["size"])
             message.update(camera=CAMERA, source=frame["source"], frame_size=frame["size"],
-                           tcp_pose=frame["tcp_pose"], plate={"u": round(plate["u"], 1), "v": round(plate["v"], 1)})
+                           tcp_pose=frame["tcp_pose"], plate={"u": round(u, 1), "v": round(v, 1)})
         publish(message)  # first, so the task knows why its move is about to end
         if command in ("pause", "stop"):
             message["robot"] = stop_robot()
