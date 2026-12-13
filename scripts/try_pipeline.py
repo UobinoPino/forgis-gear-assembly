@@ -75,6 +75,7 @@ def main(argv=None) -> int:
         "carrier seen (or only those of the colours given, in that order) its four planets, its sun, its ring",
     )
     p.add_argument("--auto-time", type=float, default=600.0, help="--auto: the run ends after this, s (0: no limit)")
+    p.add_argument("--auto-no-ring", action="store_true", help="--auto: the four planets and the sun only, no ring")
     p.add_argument(
         "--auto-tries",
         type=int,
@@ -208,13 +209,16 @@ def main(argv=None) -> int:
             limit = f"at most {args.auto_time / 60:.0f} min" if args.auto_time else "no time limit"
             print(
                 f"Automatic run ({limit}): photo, parts, then "
-                f"{'the ' + ', '.join(args.auto) + ' kit' if args.auto else 'every kit seen'}: four planets, the sun, "
-                "the ring. No key is pressed after this one; Ctrl-C stops the arm. A protective stop is "
+                f"{'the ' + ', '.join(args.auto) + ' kit' if args.auto else 'every kit seen'}: four planets, the sun"
+                + ("" if args.auto_no_ring else ", the ring")
+                + ". No key is pressed after this one; Ctrl-C stops the arm. A protective stop is "
                 + ("cleared by the run." if args.auto_recover else "asked about at the keyboard.")
             )
             if input("Someone at the emergency stop for the whole run? Type yes: ").strip().lower() != "yes":
                 return 0
-            auto.AUTO = auto.Auto(args.auto, args.auto_time, args.auto_tries, args.auto_recover, out)
+            auto.AUTO = auto.Auto(
+                args.auto, args.auto_time, args.auto_tries, args.auto_recover, out, ring=not args.auto_no_ring
+            )
             args.until = auto.AUTO.until
         if args.go:
             pose = observe_pose()
