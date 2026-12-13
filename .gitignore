@@ -38,6 +38,9 @@ datasets/*/gt/
 # Official cell-api examples, downloaded by scripts/fetch_examples.py
 examples/cell_api/
 
+# RL models, downloaded by scripts/fetch_rl_models.py
+rl_models/
+
 # OS
 .DS_Store
 Thumbs.db
