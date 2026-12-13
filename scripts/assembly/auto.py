@@ -51,6 +51,7 @@ class Auto:
         self.step = None  # the step chosen from the last photo: (part, place, stage, words, colour, score then)
         self.asked = self.blank = 0
         self.doing, self.over, self.lines, self.closed = "the first photo", "", [], False
+        self.progress = None  # the HMI page (assembly/hmi_link.py's Progress), told of every step; None: no page
 
     def left(self) -> float | None:
         return None if self.until is None else self.until - time.monotonic()
@@ -158,6 +159,8 @@ class Auto:
             k["seen"] = f"{car['planets']}/4 planets{', sun' if car['sun'] else ''}{', ring' if car['ring'] else ''}"
             if was and was[4] == colour:
                 k["fails"] = 0 if self.score(k) > was[5] else k["fails"] + 1
+            if self.progress is not None:
+                self.progress.sync(colour, k)  # the photo may show more in place than the steps said
         order = self.colours or sorted(
             set(centres) | set(self.kits), key=lambda col: (-self.score(self.kits[col]), col)
         )
@@ -188,6 +191,8 @@ class Auto:
             self.step, self.blank = (*step, colour, self.score(k)), 0
             self.doing = f"{colour} {k['kit']}: {step[3]}"
             self.say(f"{state}. Next: {step[3]}")
+            if self.progress is not None:
+                self.progress.begin(colour, k, step[2], step[3])
             return "act"
         for note in notes:
             self.say(note)
@@ -230,16 +235,19 @@ class Auto:
         stage, colour = self.step[2], self.step[4]
         k = self.kits[colour]
         k["last"] = f"{stage}: {status}"
-        if stage == "planet" and status == "success":
+        done = status == "success" or (stage == "ring" and status.startswith("the ring is in the teeth"))
+        if stage == "planet" and done:
             k["planets"] = min(4, k["planets"] + 1)
-        elif stage == "sun" and status == "success":
+        elif stage == "sun" and done:
             k["sun"] = True
-        elif stage == "ring" and (status == "success" or status.startswith("the ring is in the teeth")):
+        elif stage == "ring" and done:
             k["ring"] = True  # the fingers opened with the ring between the teeth of all four planets
         if status == "plan only":
             self.over = "only the plan was asked for (--plan-only)"
         self.doing = f"{colour} {k.get('kit', '')} {stage}: {status}"
         self.say(self.doing)
+        if self.progress is not None:
+            self.progress.heard(colour, k, stage, status, done)
 
     def end(self, why: str = "") -> int:
         """The run's last words. Returns 0 if every kit it worked on is complete, else 1."""
@@ -252,5 +260,7 @@ class Auto:
                     f"{'ring on' if k['ring'] else 'no ring'}" + (f" (last: {k['last']})" if k["last"] else "")
                 )
             self.write()
+            if self.progress is not None:
+                self.progress.end(self.over)
         asked = [(self.kits.get(colour), colour) for colour in self.colours] or [(k, c) for c, k in self.kits.items()]
         return 0 if asked and all(k and self.complete(k, colour) for k, colour in asked) else 1

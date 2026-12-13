@@ -11,6 +11,12 @@ python scripts/try_pipeline.py --auto --go --fast           # the whole assembly
 python scripts/try_pipeline.py --auto green --auto-time 0   # only the green kit, without a time limit
 python scripts/try_pipeline.py --demo                       # the demonstration: yellow, then green, 10 minutes
 python scripts/try_pipeline.py --demo --sun-policy models/sun_policy.pt   # the sun by the learned policy
+python scripts/try_pipeline.py --demo --no-hmi              # the demonstration, started with "yes" at the keyboard
+
+--demo is run from the HMI page (ui/: python ui/server.py first, then open http://127.0.0.1:8000/): it begins when
+Start is pressed there, Pause stops the arm and the run waits (Start goes on, the move cut short made again), Stop
+ends it; the page is told of each kit, part, attempt, the force and torque, and the run's end (assembly/hmi_link.py).
+--auto --hmi does the same for any automatic run; --hmi URL for a server elsewhere.
 
 --sam3 needs torch, transformers and pillow, and the model facebook/sam3 from Hugging Face (see localization.py);
 about 40 s on a CPU, the arm staying still meanwhile. --yolo needs ultralytics (pip install ultralytics) and the
@@ -58,6 +64,7 @@ import numpy as np
 from assembly import auto
 from assembly.auto import ask
 from assembly.gears import pick_and_place
+from assembly.hmi_link import DEFAULT_URL, HmiCell, Stopped, WrenchFeed
 from assembly.ring import ring_pick
 from assembly.vision import (
     close_look,
@@ -92,6 +99,15 @@ def options(argv=None):
         action="store_true",
         help="the demonstration: --auto yellow green --fast (the yellow kit, then the green one; --auto-time applies)",
     )
+    p.add_argument(
+        "--hmi",
+        nargs="?",
+        const=DEFAULT_URL,
+        metavar="URL",
+        help=f"--auto: run it from the HMI page (ui/server.py): Start, Pause, Stop there, progress shown there "
+        f"({DEFAULT_URL} if no URL; --demo does this unless --no-hmi)",
+    )
+    p.add_argument("--no-hmi", action="store_true", help="--demo without the HMI page: yes at the keyboard")
     p.add_argument("--auto-time", type=float, default=600.0, help="--auto: the run ends after this, s (0: no limit)")
     p.add_argument("--auto-no-ring", action="store_true", help="--auto: the four planets and the sun only, no ring")
     p.add_argument(
@@ -325,6 +341,12 @@ def options(argv=None):
         args.auto, args.fast = ["yellow", "green"], True
         if args.auto_no_ring_for is None:
             args.auto_no_ring_for = ["yellow"]  # the yellow kit without its ring, the green one with it
+        if args.hmi is None and not args.no_hmi:
+            args.hmi = DEFAULT_URL
+    if args.no_hmi:
+        args.hmi = None
+    if args.hmi and args.auto is None:
+        p.error("--hmi is for an automatic run: with --auto or --demo")
     if not 0.0 <= args.release_wiggle <= 20.0:
         p.error("--release-wiggle: from 0 (off) to 20 degrees")
     for name, slow, fast in (
@@ -439,6 +461,7 @@ def main(argv=None) -> int:
     cell = CellConfig.load().connect()
     out = DATA / "try"
     out.mkdir(parents=True, exist_ok=True)
+    hmi = feed = None
 
     try:
         if args.auto is not None:
@@ -450,12 +473,21 @@ def main(argv=None) -> int:
                 + ". No key is pressed after this one; Ctrl-C stops the arm. A protective stop is "
                 + ("cleared by the run." if args.auto_recover else "asked about at the keyboard.")
             )
-            if input("Someone at the emergency stop for the whole run? Type yes: ").strip().lower() != "yes":
+            if args.hmi:  # Start on the page says someone is at the emergency stop, as "yes" does
+                from assembly import hmi_link
+
+                print("Someone must be at the emergency stop for the whole run.")
+                hmi, progress = hmi_link.connect(args.hmi, args, auto)
+                cell = HmiCell(cell, hmi)  # Pause and Stop in every motion of the run
+                feed = WrenchFeed(lambda: CellConfig.load().connect(), hmi)
+            elif input("Someone at the emergency stop for the whole run? Type yes: ").strip().lower() != "yes":
                 return 0
             auto.AUTO = auto.Auto(
                 args.auto, args.auto_time, args.auto_tries, args.auto_recover, out, ring=not args.auto_no_ring
             )
             auto.AUTO.no_ring = set(args.auto_no_ring_for or [])
+            if hmi is not None:
+                auto.AUTO.progress = progress
             args.until = auto.AUTO.until
         if args.go:
             pose = observe_pose()
@@ -465,6 +497,8 @@ def main(argv=None) -> int:
             time.sleep(0.7)
         survey_next = args.survey  # the next photo with two more from beside it
         while True:  # one photo, the parts in it, one part pointed at or moved; then again
+            if hmi is not None:
+                hmi.checkpoint()  # paused: the next photo waits for Start; stopped: the run ends
             state = cell.state()
             if state.get("mode") != "ready" or still(state) is False:
                 if (
@@ -753,6 +787,11 @@ def main(argv=None) -> int:
                 except CellError as e:
                     print("  not done:", e)
                 cell.move_l(start, speed=args.speed, acceleration=args.acceleration)
+    except Stopped:  # Stop on the HMI page: the server has stopped the arm already
+        print("Stop pressed on the HMI page: the run ends here (the fingers are left as they are)")
+        if auto.AUTO is not None:
+            auto.AUTO.end("Stop pressed on the HMI page")
+        return 1
     except KeyboardInterrupt:
         cell.stop()
         print("stopped")
@@ -761,6 +800,8 @@ def main(argv=None) -> int:
         if auto.AUTO is not None:
             auto.AUTO.end("stopped before its end")  # (says nothing if the run already said how it ended)
             auto.AUTO = None
+        if feed is not None:
+            feed.close()
 
 
 if __name__ == "__main__":
