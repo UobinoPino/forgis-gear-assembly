@@ -1,0 +1,489 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>UR12e Cell · Planetary</title>
+<style>
+  :root {
+    --bg: #1c1c1c; --panel: #252525; --line: #3a3a3a; --text: #f2f2f2; --muted: #bdbdbd;
+    --orange: #ff8a3d; --green: #7fd39a; --stop: #ff8a80; --idle: #444;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font-family: "Segoe UI", system-ui, sans-serif; font-size: 13px; }
+  header { display: flex; align-items: center; gap: 12px; padding: 18px 28px;
+           border-bottom: 1px solid var(--line); background: #222; }
+  header h1 { font-size: 19px; margin: 0; font-weight: 600; }
+  header .mode { color: #888; font-size: 11px; margin-left: 4px; }
+  header .spacer { flex: 1; }
+  .view { position: relative; cursor: crosshair; background: #111; margin: 4px 0 8px; }
+  .view img { display: block; width: 100%; }
+  .view .none { color: #888; padding: 90px 0; text-align: center; }
+  .mark { position: absolute; width: 26px; height: 26px; margin: -13px 0 0 -13px; border: 3px solid var(--orange);
+          border-radius: 50%; pointer-events: none; display: none; }
+  .mark::after { content: ""; position: absolute; left: 8px; top: 8px; width: 4px; height: 4px; background: var(--orange); border-radius: 50%; }
+  .small { background: transparent; color: var(--text); border: 1px solid #888; font: inherit; font-size: 12px;
+           padding: 3px 10px; cursor: pointer; float: right; margin-top: -3px; }
+  #camCaption { color: var(--muted); }
+  .act { font: inherit; font-size: 15px; font-weight: 600; padding: 9px 0; width: 120px;
+         cursor: pointer; border: 2px solid transparent; }
+  #start { background: var(--orange); color: #222; margin-left: 10px; }
+  #pause { background: transparent; color: var(--text); border-color: #ddd; }
+  #stop  { background: var(--stop); color: #222; }
+  .act:disabled { opacity: .4; cursor: default; }
+
+  main { padding: 16px 28px 24px; display: grid; gap: 20px; }
+  .row1 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 20px; }
+  .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+  .panel { background: var(--panel); border: 1px solid var(--line); padding: 14px; position: relative; }
+  .panel h2 { font-size: 13px; font-weight: 600; margin: 0 0 6px; }
+  .caption { position: absolute; left: 14px; bottom: 12px; }
+  svg { display: block; width: 100%; }
+
+  .steps { list-style: none; margin: 6px 0 14px; padding: 0; }
+  .steps li { display: flex; gap: 10px; align-items: flex-start; margin-bottom: 8px; }
+  .dot { width: 19px; height: 19px; border-radius: 50%; background: var(--idle); flex: none; margin-top: 2px; }
+  .dot.done { background: var(--green); } .dot.active { background: var(--orange); }
+  .steps b { font-size: 13px; } .steps span { display: block; font-size: 12px; color: var(--muted); }
+
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); margin: 10px 0 8px; }
+  .big { font-size: 36px; font-weight: 700; line-height: 1.2; }
+  .cert { background: transparent; border: 2px dashed #ccc; padding: 16px; }
+  .cert h2 { font-size: 15px; margin-bottom: 12px; }
+  .cert p { margin: 0 0 6px; }
+
+  main[hidden] { display: none; }
+  .tab { background: transparent; color: var(--muted); border: none; border-bottom: 2px solid transparent;
+         font: inherit; font-size: 14px; padding: 6px 4px; margin-left: 14px; cursor: pointer; }
+  .tab.on { color: var(--text); border-bottom-color: var(--orange); }
+  .note { color: var(--muted); margin: 0 0 10px; }
+  .flow { max-width: 1100px; }
+  .flow .node rect { fill: #2c2c2c; stroke: #666; stroke-width: 1.5; rx: 8; }
+  .flow .node.hmi rect { stroke: var(--orange); }
+  .flow .node.done rect { stroke: var(--green); }
+  .flow .node.pause rect { fill: #2e2a24; stroke: #8a6a4a; }
+  .flow .node.stopbox rect { fill: #2e2424; stroke: var(--stop); }
+  .flow text { fill: var(--text); font-size: 14px; font-weight: 600; text-anchor: middle; }
+  .flow text.sub { fill: var(--muted); font-size: 11.5px; font-weight: 400; }
+  .flow text.lbl { fill: #ddd; font-size: 11.5px; font-weight: 400; }
+  .flow text.dim { fill: #999; }
+  .flow text.start { text-anchor: start; } .flow text.end { text-anchor: end; }
+  .flow text.strong { font-weight: 700; font-size: 13px; }
+  .flow > line, .flow > path { fill: none; stroke-width: 2; }
+  .flow .data { stroke: #9a9a9a; marker-end: url(#ah-data); } .flow .cmd { stroke: var(--orange); marker-end: url(#ah-cmd); }
+  .flow .sig { stroke: var(--green); marker-end: url(#ah-sig); }
+  .flow .stop { stroke: var(--stop); stroke-dasharray: 5 4; marker-end: url(#ah-stop); }
+  .msgs { border-collapse: collapse; width: 100%; }
+  .msgs th, .msgs td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  .msgs th { color: var(--muted); font-weight: 600; }
+  code { font-family: Consolas, monospace; font-size: 12px; color: #ffd0b0; }
+</style>
+</head>
+<body>
+<header>
+  <h1>UR12e Cell · Planetary</h1>
+  <button class="tab on" data-tab="tabRun">Operation</button>
+  <button class="tab" data-tab="tabFlow">How it works</button>
+  <span class="spacer"></span>
+  <span id="status" class="mode"></span>
+  <button class="act" id="start">Start</button>
+  <button class="act" id="pause" disabled>Pause</button>
+  <button class="act" id="stop">Stop</button>
+</header>
+
+<main id="tabRun">
+  <div class="row1">
+    <section class="panel">
+      <h2><span id="camTitle">Camera</span> <button class="small" id="live">New frame</button></h2>
+      <div class="view" id="view"><div class="none" id="none">waiting for a frame…</div>
+        <img id="frame" alt=""><div class="mark" id="mark"></div></div>
+      <div id="camCaption">click the assembly plate to select it</div>
+    </section>
+    <section class="panel">
+      <h2>Digital twin, top view</h2>
+      <svg id="twin" viewBox="0 0 300 260"></svg>
+      <div class="caption" id="twinCaption">ready</div>
+    </section>
+    <section class="panel">
+      <h2>Steps and pass check</h2>
+      <ul class="steps">
+        <li><div class="dot" id="d0"></div><div><b id="t0">Planets 0/4</b><span id="s0">waiting</span></div></li>
+        <li><div class="dot" id="d1"></div><div><b>Sun</b><span id="s1">waiting</span></div></li>
+        <li><div class="dot" id="d2"></div><div><b>Ring gear</b><span id="s2">waiting</span></div></li>
+      </ul>
+      <h2>Force Fz and torque Tz, last 30 s</h2>
+      <svg id="chart" viewBox="0 0 300 120"></svg>
+    </section>
+  </div>
+
+  <div class="row2">
+    <section class="panel">
+      <h2>Today's runs</h2>
+      <div class="stats">
+        <div><div class="big" id="nTry">0</div>picking attempts</div>
+        <div><div class="big" id="nOk">0</div>planets + sun succeeded</div>
+        <div><div class="big" id="rate">–</div><span id="ci"></span></div>
+      </div>
+      <div id="last">no run yet</div>
+    </section>
+    <section class="panel cert">
+      <h2 id="certTitle">Test certificate</h2>
+      <p id="c1">no completed run yet</p>
+      <p id="c2"></p>
+      <p id="c3"></p>
+    </section>
+  </div>
+</main>
+
+<main id="tabFlow" hidden>
+  <section class="panel">
+    <h2>How the system works: data flow</h2>
+    <p class="note">Orange: commands from the operator. Green: signals back to the page. Red: the arm is stopped. Grey: images, poses and results.</p>
+    <svg viewBox="0 0 1000 470" class="flow">
+      <defs>
+        <marker id="ah-data" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10z" fill="#9a9a9a"/></marker>
+        <marker id="ah-cmd" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10z" fill="#ff8a3d"/></marker>
+        <marker id="ah-sig" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10z" fill="#7fd39a"/></marker>
+        <marker id="ah-stop" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10z" fill="#ff8a80"/></marker>
+      </defs>
+      <g class="node"><rect x="30" y="30" width="190" height="76"/><text x="125" y="62">Wrist camera cam2</text><text class="sub" x="125" y="82">fisheye · 2048 × 1536</text></g>
+      <g class="node hmi"><rect x="400" y="30" width="200" height="76"/><text x="500" y="62">HMI server</text><text class="sub" x="500" y="82">ui/server.py · localhost:8000</text></g>
+      <g class="node hmi"><rect x="780" y="30" width="190" height="76"/><text x="875" y="62">HMI page (this browser)</text><text class="sub" x="875" y="82">select plate · Start · Pause · Stop</text></g>
+      <g class="node"><rect x="400" y="270" width="200" height="90"/><text x="500" y="302">Robot task</text><text class="sub" x="500" y="322">your task script</text><text class="sub" x="500" y="340">+ ui/hmi_task.py</text></g>
+      <g class="node"><rect x="30" y="270" width="190" height="90"/><text x="125" y="320">Localization</text></g>
+      <g class="node"><rect x="30" y="400" width="190" height="52"/><text x="125" y="422">Calibration</text><text class="sub" x="125" y="440">fisheye K, D · hand-eye</text></g>
+      <g class="node"><rect x="780" y="270" width="190" height="90"/><text x="875" y="302">Cell API → UR12e</text><text class="sub" x="875" y="322">Robotiq 2F-140 gripper</text><text class="sub" x="875" y="340">cameras · force sensor</text></g>
+
+      <line class="data" x1="220" y1="68" x2="398" y2="68"/>
+      <text class="lbl" x="309" y="58">image + tcp_pose</text><text class="lbl dim" x="309" y="86">cell.image(), cell.state()</text>
+
+      <line class="sig" x1="600" y1="55" x2="778" y2="55"/>
+      <text class="lbl" x="689" y="46">frame · signals (/events)</text>
+      <line class="cmd" x1="778" y1="85" x2="602" y2="85"/>
+      <text class="lbl" x="689" y="74">commands (POST /command)</text>
+
+      <line class="cmd" x1="470" y1="108" x2="470" y2="268"/>
+      <text class="lbl end" x="462" y="168">start: plate (u, v),</text><text class="lbl end" x="462" y="183">frame size, tcp_pose</text>
+      <text class="lbl end" x="462" y="203">pause · resume · stop</text>
+      <line class="sig" x1="530" y1="268" x2="530" y2="108"/>
+      <text class="lbl start" x="538" y="160">POST /signal:</text><text class="lbl start" x="538" y="175">planet · sun · ring</text>
+      <text class="lbl start" x="538" y="190">wrench (Fz, Tz)</text><text class="lbl start" x="538" y="205">start_picking · successful</text>
+
+      <path class="stop" d="M600 100 Q880 112 880 268"/>
+      <text class="lbl end" x="842" y="205">pause / stop</text><text class="lbl end" x="842" y="220">→ cell.stop()</text>
+
+      <line class="cmd" x1="600" y1="295" x2="778" y2="295"/>
+      <text class="lbl" x="689" y="286">moves through hmi.move()</text>
+      <line class="data" x1="778" y1="335" x2="602" y2="335"/>
+      <text class="lbl" x="689" y="352">tcp_pose · wrench · images</text>
+
+      <line class="data" x1="400" y1="295" x2="222" y2="295"/>
+      <text class="lbl" x="311" y="286">frame + tcp_pose</text>
+      <line class="data" x1="222" y1="335" x2="398" y2="335"/>
+      <text class="lbl" x="311" y="352">object positions</text>
+
+      <line class="data" x1="125" y1="398" x2="125" y2="362"/>
+      <text class="lbl start" x="133" y="385">K, D, hand-eye</text>
+    </svg>
+  </section>
+
+  <section class="panel">
+    <h2>Task pipeline and control policy</h2>
+    <svg viewBox="0 0 1000 260" class="flow">
+      <g class="node"><rect x="20" y="30" width="122" height="70"/><text x="81" y="60">Wait for Start</text><text class="sub" x="81" y="80">wait_for_start()</text></g>
+      <g class="node hmi"><rect x="160" y="30" width="122" height="70"/><text x="221" y="60">Plate selected</text><text class="sub" x="221" y="80">u, v · tcp_pose</text></g>
+      <g class="node"><rect x="300" y="30" width="122" height="70"/><text x="361" y="60">Localize</text><text class="sub" x="361" y="80">find the parts</text></g>
+      <g class="node"><rect x="434" y="30" width="134" height="70"/><text x="501" y="56">Planets × 4</text><text class="sub" x="501" y="74">start_picking → placing</text><text class="sub" x="501" y="89">placed → successful</text></g>
+      <g class="node"><rect x="580" y="30" width="122" height="70"/><text x="641" y="60">Sun</text><text class="sub" x="641" y="80">placing → placed</text></g>
+      <g class="node"><rect x="720" y="30" width="122" height="70"/><text x="781" y="60">Ring gear</text><text class="sub" x="781" y="80">placed ends the run</text></g>
+      <g class="node done"><rect x="860" y="30" width="122" height="70"/><text x="921" y="60">Done</text><text class="sub" x="921" y="80">test certificate</text></g>
+      <line class="data" x1="142" y1="65" x2="158" y2="65"/><line class="data" x1="282" y1="65" x2="298" y2="65"/>
+      <line class="data" x1="422" y1="65" x2="432" y2="65"/><line class="data" x1="568" y1="65" x2="578" y2="65"/>
+      <line class="data" x1="702" y1="65" x2="718" y2="65"/><line class="data" x1="842" y1="65" x2="858" y2="65"/>
+      <path class="data" d="M480 30 Q501 6 522 30"/><text class="lbl" x="501" y="14">repeat</text>
+      <path class="data" d="M921 100 L921 116 L81 116 L81 102"/><text class="lbl" x="501" y="111">next run</text>
+
+      <g class="node pause"><rect x="20" y="140" width="962" height="46"/></g>
+      <text class="lbl start strong" x="36" y="168">Pause</text>
+      <text class="lbl start" x="110" y="160">the server stops the arm (cell.stop()); the move running ends, the task stays in its pipeline and waits in hmi.move() / hmi.checkpoint().</text>
+      <text class="lbl start" x="110" y="176">Start again: the interrupted move is made again to the same target, and the task goes on where it was.</text>
+      <g class="node stopbox"><rect x="20" y="198" width="962" height="46"/></g>
+      <text class="lbl start strong" x="36" y="226">Stop</text>
+      <text class="lbl start" x="110" y="218">the server stops the arm (cell.stop()); hmi.move() / hmi.checkpoint() raise Stopped and the task leaves its pipeline,</text>
+      <text class="lbl start" x="110" y="234">back to "Wait for Start". The page clears its steps. A real robot error (e.g. protective stop) is raised as an error, not a pause.</text>
+    </svg>
+  </section>
+
+  <section class="panel">
+    <h2>Messages</h2>
+    <table class="msgs">
+      <tr><th>From → to</th><th>Message</th><th>Meaning</th></tr>
+      <tr><td>page → task</td><td><code>{"command": "start", "plate": {"u", "v"}, "frame_size", "tcp_pose", "camera"}</code></td><td>run the task on the plate clicked in the frame (pixels of the full frame)</td></tr>
+      <tr><td>page → task</td><td><code>{"command": "pause"}</code> · <code>"resume"</code> · <code>"stop"</code></td><td>pause and stop also stop the arm at once</td></tr>
+      <tr><td>task → page</td><td><code>{"signal": "planet" | "sun" | "ring", "state": "placing" | "placed", "note"}</code></td><td>steps and digital twin; ring "placed" ends the run</td></tr>
+      <tr><td>task → page</td><td><code>{"signal": "wrench", "fz", "tz"}</code></td><td>force (N) and torque (Nm) chart</td></tr>
+      <tr><td>task → page</td><td><code>{"signal": "start_picking"}</code> · <code>{"signal": "successful"}</code></td><td>Today's run: attempts and successes</td></tr>
+    </table>
+    <p class="note">Signals go to <code>POST /signal</code>, commands to <code>POST /command</code>; everything is passed on through <code>GET /events</code>.</p>
+  </section>
+</main>
+
+<script>
+document.querySelectorAll(".tab").forEach(b => b.onclick = () => {
+  document.querySelectorAll(".tab").forEach(x => x.classList.toggle("on", x === b));
+  document.querySelectorAll("main").forEach(m => m.hidden = m.id !== b.dataset.tab);
+});
+// ---------- drawing ----------
+function gearPath(cx, cy, rOut, rRoot, teeth, rHole) {
+  const pts = [], step = 2 * Math.PI / teeth;
+  for (let i = 0; i < teeth; i++) {
+    const a = i * step;
+    pts.push([rRoot, a], [rOut, a + step * 0.15], [rOut, a + step * 0.45], [rRoot, a + step * 0.6]);
+  }
+  let d = pts.map(([r, a], i) => (i ? "L" : "M") + (cx + r * Math.cos(a)).toFixed(1) + " " + (cy + r * Math.sin(a)).toFixed(1)).join(" ") + "Z";
+  if (rHole) d += ` M${cx + rHole} ${cy} a${rHole} ${rHole} 0 1 0 ${-2 * rHole} 0 a${rHole} ${rHole} 0 1 0 ${2 * rHole} 0Z`;
+  return d;
+}
+const NS = "http://www.w3.org/2000/svg";
+function el(parent, tag, attrs) {
+  const e = document.createElementNS(NS, tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  parent.appendChild(e);
+  return e;
+}
+const $ = id => document.getElementById(id);
+
+const twin = $("twin");
+el(twin, "rect", { x: 40, y: 20, width: 220, height: 230, rx: 16, fill: "#2f2f2f" });
+const planetEls = [[-62, -62], [62, -62], [-62, 62], [62, 62]].map(([x, y]) =>
+  el(twin, "path", { d: gearPath(150 + x * 0.68, 135 + y * 0.68, 40, 33, 18, 17), fill: "var(--idle)", "fill-rule": "evenodd" }));
+const sunEl = el(twin, "path", { d: gearPath(150, 135, 37, 30, 16, 17), fill: "var(--idle)", "fill-rule": "evenodd" });
+const ringEl = el(twin, "circle", { cx: 150, cy: 135, r: 106, fill: "none", stroke: "var(--idle)", "stroke-width": 8 });
+
+// ---------- run state: changed only by the robot's signals ----------
+// parts: "" (waiting), "placing" or "placed"; planets counts the placed planets
+let running = false, paused = false, startTime = 0, peak = 0, runNo = 0, tries = 0, ok = 0;
+let planets = 0, planet = "", sun = "", ring = "";
+const notes = {};
+
+function setStep(i, state, text) {
+  $("d" + i).className = "dot " + state;
+  $("s" + i).textContent = text;
+}
+const dotOf = s => s === "placed" ? "done" : s === "placing" ? "active" : "";
+const colourOf = s => s === "placed" ? "var(--green)" : s === "placing" ? "var(--orange)" : "var(--idle)";
+
+function renderParts() {
+  planetEls.forEach((p, i) => p.setAttribute("fill", i < planets ? "var(--green)" : i === planets && planet === "placing" ? "var(--orange)" : "var(--idle)"));
+  sunEl.setAttribute("fill", colourOf(sun));
+  ringEl.setAttribute("stroke", colourOf(ring));
+
+  $("t0").textContent = `Planets ${planets}/4`;
+  setStep(0, planets === 4 ? "done" : planet === "placing" ? "active" : "",
+    notes.planet || (planets === 4 ? "all placed" : planet === "placing" ? `placing planet ${planets + 1}` : running ? "waiting for signal" : "waiting"));
+  setStep(1, dotOf(sun), notes.sun || sun || "waiting");
+  setStep(2, dotOf(ring), notes.ring || ring || "waiting");
+
+  const parts = [`${planets} planets placed`];
+  if (sun) parts.push("sun " + sun);
+  if (ring) parts.push("ring gear " + ring);
+  $("twinCaption").textContent = running || planets || sun || ring ? parts.join(" · ") : "ready";
+}
+
+function onPartSignal(m) {
+  if (!running) { $("status").textContent = `"${m.signal}" signal ignored: no run started`; return; }
+  notes[m.signal] = m.note || "";
+  if (m.signal === "planet") {
+    if (m.state === "placed") { planets = Math.min(4, planets + 1); planet = ""; }
+    else planet = "placing";
+  } else if (m.signal === "sun") sun = m.state;
+  else ring = m.state;
+  renderParts();
+  if (ring === "placed") finish();
+}
+
+// ---------- force / torque chart ----------
+const WINDOW_S = 30;
+const chart = $("chart");
+const fzLine = el(chart, "polyline", { fill: "none", stroke: "var(--orange)", "stroke-width": 2 });
+const tzLine = el(chart, "polyline", { fill: "none", stroke: "#8ec5ff", "stroke-width": 1.5 });
+const fzText = el(chart, "text", { x: 4, y: 11, fill: "var(--orange)", "font-size": 10 });
+const tzText = el(chart, "text", { x: 150, y: 11, fill: "#8ec5ff", "font-size": 10 });
+let wrench = [];   // [seconds, fz, tz]
+
+function onWrench(m) {
+  wrench.push([performance.now() / 1000, m.fz, m.tz]);
+  if (running && !paused) peak = Math.max(peak, Math.abs(m.fz));
+}
+
+function line(k, minSpan) {     // points of series k, scaled to its own range over the window
+  const now = performance.now() / 1000;
+  let lo = Math.min(...wrench.map(w => w[k])), hi = Math.max(...wrench.map(w => w[k]));
+  if (hi - lo < minSpan) { const c = (hi + lo) / 2; lo = c - minSpan / 2; hi = c + minSpan / 2; }
+  const pts = wrench.map(w => (4 + (w[0] - now + WINDOW_S) / WINDOW_S * 292).toFixed(1) + "," +
+                              (114 - (w[k] - lo) / (hi - lo) * 96).toFixed(1)).join(" ");
+  return [pts, lo, hi];
+}
+
+function drawChart() {
+  const now = performance.now() / 1000;
+  wrench = wrench.filter(w => w[0] > now - WINDOW_S);
+  if (!wrench.length) {
+    fzLine.setAttribute("points", ""); tzLine.setAttribute("points", "");
+    fzText.textContent = "Fz: no signal"; tzText.textContent = "";
+    return;
+  }
+  const [fzPts, fzLo, fzHi] = line(1, 2), [tzPts, tzLo, tzHi] = line(2, 0.2);
+  const [, fz, tz] = wrench[wrench.length - 1];
+  fzLine.setAttribute("points", fzPts);
+  tzLine.setAttribute("points", tzPts);
+  fzText.textContent = `Fz ${fz.toFixed(1)} N (${fzLo.toFixed(0)} to ${fzHi.toFixed(0)})`;
+  tzText.textContent = `Tz ${tz.toFixed(2)} Nm (${tzLo.toFixed(1)} to ${tzHi.toFixed(1)})`;
+}
+setInterval(drawChart, 100);
+
+// ---------- stats ----------
+function wilson(k, n) {                 // 95% confidence interval for the success rate
+  const z = 1.96, p = k / n, d = 1 + z * z / n;
+  const c = (p + z * z / (2 * n)) / d, h = z * Math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / d;
+  return [Math.max(0, c - h), Math.min(1, c + h)];
+}
+function showStats() {
+  $("nTry").textContent = tries;
+  $("nOk").textContent = ok;
+  if (!tries) return;
+  const k = Math.min(ok, tries);   // a success signal sent without its attempt can't go past 100 %
+  $("rate").textContent = Math.round(k / tries * 100) + "%";
+  const [lo, hi] = wilson(k, tries);
+  $("ci").textContent = `95% CI: ${Math.round(lo * 100)}–${Math.round(hi * 100)}%`;
+}
+
+function finish() {
+  running = false;
+  const good = planets === 4 && sun === "placed";
+  runNo++;
+  showStats();
+  const secs = Math.round((performance.now() - startTime) / 1000);
+  $("last").textContent = `last run: ${Math.floor(secs / 60)} min ${secs % 60} s · peak ${peak.toFixed(1)} N`;
+  $("certTitle").textContent = `Test certificate no. ${runNo}`;
+  $("c1").textContent = `planets ${planets}/4 · sun ${sun || "not placed"} · ring gear placed`;
+  $("c2").textContent = `peak force ${peak.toFixed(1)} N · duration ${Math.floor(secs / 60)} min ${secs % 60} s`;
+  $("c3").textContent = good ? "result: passed" : "result: incomplete";
+  $("status").textContent = "run finished";
+  setButtons();
+}
+
+function reset() {
+  running = false; paused = false; peak = 0;
+  planets = 0; planet = ""; sun = ""; ring = "";
+  for (const k in notes) delete notes[k];
+  renderParts();
+  setButtons();
+}
+
+function setButtons() {
+  $("start").disabled = running && !paused;            // ready when nothing runs (also after Stop), or to continue after Pause
+  $("pause").disabled = !running || paused;            // once Start has started the system
+  $("live").disabled = running;
+}
+
+// ---------- camera frame and plate selection ----------
+const img = $("frame"), mark = $("mark");
+let frameId = null, plate = null, frameTimer = null;
+
+async function loadFrame() {
+  try {
+    const r = await fetch("/frame");
+    if (!r.ok) throw new Error((await r.json()).error);
+    const url = URL.createObjectURL(await r.blob());
+    img.onload = () => URL.revokeObjectURL(url);
+    img.src = url;
+    frameId = Number(r.headers.get("X-Frame-Id"));
+    $("camTitle").textContent = "Camera · " + r.headers.get("X-Frame-Source");
+    $("none").style.display = "none";
+  } catch (e) {
+    $("none").textContent = "no frame: " + e.message;
+  }
+  if (!plate) frameTimer = setTimeout(loadFrame, 1000);   // live until a plate is selected
+}
+
+function goLive() {
+  plate = null;
+  mark.style.display = "none";
+  $("camCaption").textContent = "click the assembly plate to select it";
+  setButtons();
+  clearTimeout(frameTimer);
+  loadFrame();
+}
+
+$("view").onclick = e => {
+  if (running || !img.naturalWidth) return;
+  const box = img.getBoundingClientRect();
+  const x = e.clientX - box.left, y = e.clientY - box.top;
+  if (x < 0 || y < 0 || x > box.width || y > box.height) return;
+  clearTimeout(frameTimer);                                // freeze this frame: the position belongs to it
+  plate = { u: x / box.width * img.naturalWidth, v: y / box.height * img.naturalHeight };
+  mark.style.left = x + "px";
+  mark.style.top = y + "px";
+  mark.style.display = "block";
+  $("camCaption").textContent = `plate selected at (${Math.round(plate.u)}, ${Math.round(plate.v)}) px · click again to move it`;
+  setButtons();
+};
+$("live").onclick = goLive;
+
+// ---------- commands out, signals in ----------
+async function publish(command, extra = {}) {
+  try {
+    const r = await fetch("/command", { method: "POST", headers: { "Content-Type": "application/json" },
+                                        body: JSON.stringify({ command, ...extra }) });
+    const answer = await r.json();
+    if (!r.ok) throw new Error(answer.error);
+    $("status").textContent = `published "${command}"` + (answer.robot ? ` · robot ${answer.robot}` : "");
+    return true;
+  } catch (e) {
+    $("status").textContent = `"${command}" not published: ${e.message}`;
+    return false;
+  }
+}
+
+$("start").onclick = async () => {
+  if (paused) {                                            // continue the paused task
+    if (await publish("resume")) { paused = false; setButtons(); }
+    return;
+  }
+  if (!plate) {                                            // Start needs the plate's position
+    $("status").textContent = "click the assembly plate in the image first";
+    $("camCaption").style.color = "var(--orange)";
+    setTimeout(() => $("camCaption").style.color = "", 1500);
+    return;
+  }
+  if (!await publish("start", { frame_id: frameId, plate, frame_size: [img.naturalWidth, img.naturalHeight] })) return;
+  reset();
+  running = true;
+  startTime = performance.now();
+  renderParts();
+  setButtons();
+};
+$("pause").onclick = async () => {                         // stops the arm; the task waits for Start
+  paused = true;
+  setButtons();
+  if (await publish("pause")) $("status").textContent += " · press Start to continue";
+  else { paused = false; setButtons(); }                  // not sent: nothing was paused
+};
+$("stop").onclick = () => { publish("stop"); reset(); goLive(); };   // stops the arm; the task exits; selection cleared, camera live again
+
+new EventSource("/events").onmessage = e => {
+  const m = JSON.parse(e.data);
+  if (m.signal === "wrench") onWrench(m);
+  else if (m.signal === "start_picking") { tries++; showStats(); }   // one picking attempt
+  else if (m.signal === "successful") { ok++; showStats(); }         // one attempt succeeded
+  else if (m.signal) onPartSignal(m);
+};
+
+renderParts();
+drawChart();
+loadFrame();
+</script>
+</body>
+</html>

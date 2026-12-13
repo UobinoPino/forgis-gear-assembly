@@ -18,6 +18,9 @@ episodes = ["mcap", "mcap-ros2-support"]
 vision = ["ultralytics", "scipy"]
 # the bench's 3D scene (scripts/bench_scene.py): the Rerun SDK and its viewer
 scene = ["rerun-sdk"]
+# find the parts with SAM 3 (scripts/localization, try_pipeline.py --sam3); torch and torchvision for a CPU:
+# pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+sam3 = ["torch", "torchvision", "transformers", "pillow"]
 dev = ["pytest>=8", "ruff"]
 
 [build-system]

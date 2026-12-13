@@ -42,12 +42,39 @@ def pose_to_matrix(pose) -> np.ndarray:
     return T
 
 
+def straight_down(quat) -> list[float]:
+    """The rotation nearest to quat with the tool pointing straight down (its z axis along the base's -z): the
+    same turn about the vertical, the tilt removed. For a grasp from above: tcp_for_tip(point, straight_down(q))."""
+    R = quat_to_matrix(quat)
+    z = np.array([0.0, 0.0, -1.0])
+    x = R[:, 0] - (R[:, 0] @ z) * z  # the tool's x axis, laid flat
+    if np.linalg.norm(x) < 1e-6:  # the tool's x was vertical: its y axis instead
+        x = np.cross(R[:, 1] - (R[:, 1] @ z) * z, z)
+    x /= np.linalg.norm(x)
+    R = np.column_stack([x, np.cross(z, x), z])
+    w = np.sqrt(max(0.0, 1 + R[0, 0] + R[1, 1] + R[2, 2])) / 2
+    if w > 1e-6:
+        q = [(R[2, 1] - R[1, 2]) / (4 * w), (R[0, 2] - R[2, 0]) / (4 * w), (R[1, 0] - R[0, 1]) / (4 * w), w]
+    else:  # a half turn (the usual case, the tool pointing down): the axis from the diagonal
+        q = [np.sqrt(max(0.0, (1 + R[i, i]) / 2)) for i in range(3)] + [0.0]
+        k = int(np.argmax(q[:3]))
+        q = [q[i] if i == k else np.copysign(q[i], R[i, k]) for i in range(3)] + [0.0]
+    q = np.array(q) / np.linalg.norm(q)
+    return [float(v) for v in (q if q @ np.asarray(quat, float) >= 0 else -q)]
+
+
 def find(relative: str) -> Path:
     """The shared file (calibration/, in git) or else the one just computed (data/calib/)."""
     for folder in (ROOT / "calibration", DATA / "calib"):
         if (folder / relative).exists():
             return folder / relative
     raise FileNotFoundError(f"no calibration/{relative} (nor data/calib/{relative}): see the README's calibration")
+
+
+def observe_pose() -> list[float]:
+    """The team's fixed observation pose [x, y, z, qx, qy, qz, qw] (scripts/observe_pose.py --save): send the arm
+    there before a photo, and use it as that photo's tcp_pose."""
+    return json.loads(find("observe_pose.json").read_text())["tcp_pose"]
 
 
 @dataclass(frozen=True)
