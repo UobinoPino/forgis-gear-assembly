@@ -55,6 +55,11 @@ def main() -> int:
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--yes", action="store_true", help="someone is at the emergency stop")
     ours, rest = ap.parse_known_args()
+    if any(abs(y) > 120 for y in ours.yaws):
+        # 2026-12-13: turned 180 degrees, the move back took the wrist's last joint the long way, to its limit
+        # (6.29 rad): a protective stop, and the cell refused every straight move until the robot was restarted
+        print("--yaws: at most 120 degrees either way (a half turn can go either way round, to the wrist's limit)")
+        return 1
     _, args = options(["--yolo", "--fast", *[a for a in rest if a != "--"]])
     args.imgsz, args.conf = args.imgsz or 1216, args.conf or 0.35  # (as try_pipeline's main, on the orthophoto)
     weights = yolo_weights(args.weights)
