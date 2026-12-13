@@ -79,6 +79,65 @@ def silhouette_box(view: View, x: float, y: float, radius: float, z_bottom: floa
     return float(u0) + 0.5, float(v0) + 0.5, float(u1) + 0.5, float(v1) + 0.5
 
 
+def solve_cut_box(view: View, box, z_bottom: float, z_top: float, radius: float, x: float, y: float):
+    """solve_box for a box cut by the orthophoto's border or by its grey (the gripper, what the camera did not see):
+    there the box stops where the picture does, and its centre is off by half of what is missing. On each axis with
+    one side cut, the centre from the other side and the part's known radius (m, its kit's) instead. x, y: a first
+    guess of its axis (solve_box's). Returns x, y and the cut sides (of "u0", "u1", "v0", "v1")."""
+    cx, cy, _ = view.camera
+    H = view.camera[2] - view.table_z
+    mb = (H - view.z_map) / (H - z_bottom)
+    mt = (H - view.z_map) / (H - z_top)
+    xl, xh = view.to_base(np.array([box[0], box[2]]) - 0.5, np.array([0, 0]))[0] - cx
+    yh, yl = view.to_base(np.array([0, 0]), np.array([box[1], box[3]]) - 0.5)[1] - cy
+
+    def axis(lo, hi, lo_cut, hi_cut):  # as solve_box's, relative to the foot
+        if lo_cut and not hi_cut:  # the far-out side is the top disc's beyond the foot, else the bottom's
+            return hi / (mt if hi > 0 else mb) - radius
+        if hi_cut and not lo_cut:
+            return lo / (mb if lo >= 0 else mt) + radius
+        a = lo / (mb if lo >= 0 else mt)
+        b = hi / (mt if hi > 0 else mb)
+        return (a + b) / 2
+
+    cut = set()
+    for _ in range(3):  # the sides' extreme points from the guess, the guess from the sides
+        cut = cut_sides(view, box, x, y, radius, mb, mt)
+        if not cut:
+            break
+        x = cx + axis(xl, xh, "u0" in cut, "u1" in cut)
+        y = cy + axis(yl, yh, "v1" in cut, "v0" in cut)
+    return x, y, cut
+
+
+def cut_sides(view: View, box, x: float, y: float, radius: float, mb: float, mt: float, reach: int = 4) -> set:
+    """The sides of a box (u0 left, u1 right, v0 far, v1 near) that are not the part's own edge: where the part's
+    outline would touch that side (from its guessed axis x, y and radius, m) the picture stops, by the orthophoto's
+    border or its grey, within `reach` px of it."""
+    cx, cy, _ = view.camera
+    h, w = view.valid.shape
+    ppm = 1000 * view.ppm
+    cut = set()
+    for side, (dx, dy) in {"u0": (-1, 0), "u1": (1, 0), "v0": (0, 1), "v1": (0, -1)}.items():
+        ex, ey = x + dx * radius - cx, y + dy * radius - cy  # the extreme point, relative to the foot
+        m = mt if (ex if dx else ey) * (dx or dy) > 0 else mb  # the top disc reaches further out beyond the foot
+        pu, pv = view.to_pixel(cx + m * ex, cy + m * ey)
+        span = max(2, round(0.25 * radius * m * ppm))  # along the side: the outline within ~3% of r of the edge
+        if dx:
+            edge = box[0] if dx < 0 else box[2]
+            us = np.arange(round(edge) - reach, round(edge) + reach)
+            vs = np.arange(round(float(pv)) - span, round(float(pv)) + span + 1)
+        else:
+            edge = box[3] if dy < 0 else box[1]
+            vs = np.arange(round(edge) - reach, round(edge) + reach)
+            us = np.arange(round(float(pu)) - span, round(float(pu)) + span + 1)
+        if us.min() < 0 or vs.min() < 0 or us.max() >= w or vs.max() >= h:
+            cut.add(side)
+        elif not view.valid[np.ix_(vs, us)].all():
+            cut.add(side)
+    return cut
+
+
 @dataclass
 class Seen:
     """A part in one photo."""
@@ -120,6 +179,9 @@ class Locator:
     # a part's kit from its colour (this bench: kit.COLOUR_KIT); False where colours say nothing of sizes (the
     # synthetic images): a ring's or carrier's size decides then, as kit_of did before 2026-12-13
     kits_by_colour = True
+    # a box cut by the orthophoto's border or its grey: its centre from its sides that are not cut and its kit's
+    # diameter (solve_cut_box); False: from all four sides, as before 2026-12-13
+    cut_by_kit = True
 
     def __init__(self, weights, ortho: Ortho | None = None, imgsz: int = 1216, conf: float = 0.35):
         self.ortho = ortho or Ortho.load()
@@ -142,24 +204,24 @@ class Locator:
         # middle (the sun), a ring only centred on it; anything else lies on the table
         carriers = [s for s in seen if s.cls == "carrier"]
         for s in carriers:
-            self._solve(view, s, 0.0, PLATE_TOP)
+            self._solve(view, s, 0.0, PLATE_TOP, self._kit_d(s))
             if not math.isnan(s.d):  # its kit's plate (6 or 7 mm), when its size says which kit it is
                 kit, off = nearest_kit("carrier", s.d)
                 if abs(off) < 5:
-                    self._solve(view, s, 0.0, kit.plate_top)
+                    self._solve(view, s, 0.0, kit.plate_top, self._kit_d(s))
         for s in seen:
             if s.cls == "carrier":
                 continue
             if s.cls == "peg":
-                self._solve(view, s, PLATE_TOP, PEG_TOP)
+                self._solve(view, s, PLATE_TOP, PEG_TOP, self._kit_d(s))
                 continue
             top = GEAR_THICKNESS if s.cls == "gear" else RING_H
-            self._solve(view, s, 0.0, top)
+            self._solve(view, s, 0.0, top, self._kit_d(s))
             # where it would be if it sat on a plate (the table's guess is off by the plate's height times the slant)
             xp, yp, _, _ = solve_box(view, s.box, PLATE_TOP / 1000, (PLATE_TOP + top) / 1000)
             for c in carriers:
                 if on_carrier(s.cls, xp, yp, c.x, c.y, c.d, tol=10.0):
-                    self._solve(view, s, PLATE_TOP, PLATE_TOP + top)
+                    self._solve(view, s, PLATE_TOP, PLATE_TOP + top, self._kit_d(s))
                     break
         for r in seen:  # a carrier under its ring: the ring hides its rim, and is on the same axis
             if r.cls == "ring" and r.base > 0:
@@ -171,11 +233,19 @@ class Locator:
             s.weight = s.conf * (1.0 if s.whole else 0.3) / (1 + s.tan**2)
         return [s for s in seen if math.isnan(s.d) or SIZES[s.cls][0] <= s.d <= SIZES[s.cls][1]]
 
-    @staticmethod
-    def _solve(view: View, s: Seen, z_bottom_mm: float, z_top_mm: float):
+    def _solve(self, view: View, s: Seen, z_bottom_mm: float, z_top_mm: float, d_mm: float = math.nan):
+        """Its axis from its box; d_mm: its kit's diameter, for a box cut by the picture's border or grey."""
         s.base = z_bottom_mm
         s.x, s.y, rx, ry = solve_box(view, s.box, z_bottom_mm / 1000, z_top_mm / 1000)
         s.d = (rx + ry) * 1000 if s.whole else math.nan
+        if not s.whole and self.cut_by_kit and not math.isnan(d_mm):
+            zb, zt = z_bottom_mm / 1000, z_top_mm / 1000
+            s.x, s.y, _ = solve_cut_box(view, s.box, zb, zt, d_mm / 2000, s.x, s.y)
+
+    def _kit_d(self, s: Seen) -> float:
+        """A sighting's diameter (mm) by its colour's kit, before the merge knows its kit; nan if colours say nothing."""
+        size = COLOUR_KIT.get(s.colour) if self.kits_by_colour else None
+        return KITS[size].diameter(s.cls) if size in KITS else math.nan
 
     def merge(self, views, min_share: float = 0.25) -> tuple[list[WorldPart], list[Carrier]]:
         """All the photos' parts (look()'s results, or their Seen lists) as one list: a part a cluster of sightings of
@@ -274,9 +344,10 @@ class Locator:
                         bottom = kit.plate_top
                         break
                 top = bottom + h
+            d = KITS[p.kit_size].diameter(p.cls) if p.kit_size in KITS else math.nan
             for s in c:
                 if s.view is not None:
-                    self._solve(s.view, s, bottom, top)
+                    self._solve(s.view, s, bottom, top, d)
                     s.tan = float(s.view.view_tan(s.x, s.y))
                     s.weight = s.conf * (1.0 if s.whole else 0.3) / (1 + s.tan**2)
 
