@@ -15,12 +15,13 @@ frame against the parts from the frames at rest alone, and the sightings' distan
 from __future__ import annotations
 
 import argparse
+import json
 import math
 import time
 
 import numpy as np
 
-from forgis_team import ROOT, CellConfig
+from forgis_team import DATA, ROOT, CellConfig
 from forgis_team.calibration import observe_pose
 from forgis_team.stream import Camera, PoseLog, Tracker, Watcher
 from forgis_team.world import Locator
@@ -69,6 +70,21 @@ def passes(args, cfg) -> None:
     poses = PoseLog(cfg, rate=args.rate).start()
     truth = PoseLog(cfg, rate=20.0).start() if args.truth else None
     camera = Camera(cfg, poses)
+    folder = DATA / "captures" / time.strftime("stream_%Y%m%d_%H%M%S")
+    (folder / "frames").mkdir(parents=True)
+    taken = []
+    grab = camera.frame
+
+    def frame_kept(wait: float = 1.0):  # every frame to disk, for scripts run later on the same data
+        f = grab(wait)
+        name = f"{len(taken):04d}.jpg"
+        import cv2
+
+        cv2.imwrite(str(folder / "frames" / name), f.image)
+        taken.append({"file": name, "stamp": f.stamp, "laptop": list(f.laptop), "usable": f.usable, "why": f.why})
+        return f
+
+    camera.frame = frame_kept
     tracker = Tracker(Locator(args.weights), clock=poses.latest)
     watcher = None
     try:
@@ -88,9 +104,9 @@ def passes(args, cfg) -> None:
                 time.sleep(0.05)
             if k == 1:  # at the observation pose: the watcher from here, a few frames at rest first
                 watcher = Watcher(camera, tracker).start()
-                time.sleep(3.0)
+                time.sleep(args.still)
             if k == len(moves) - 4:  # the last pass done: a few more frames at rest
-                time.sleep(3.0)
+                time.sleep(args.still)
                 watcher.stop()
     except BaseException:
         try:
@@ -105,7 +121,16 @@ def passes(args, cfg) -> None:
         if truth:
             truth.stop()
 
-    print(f"\nframes: {watcher.taken} taken, {watcher.used} looked at, skipped {watcher.skipped}, errors {watcher.errors[-3:]}")
+    width = poses.grip[-1][1] if poses.grip else None
+    states = [{"stamp": t, "tcp_pose": [*p.tolist(), *q.tolist()], "tcp_twist": [*v.tolist(), *w.tolist()]}
+              for t, p, q, v, w in zip(poses.t, poses.p, poses.q, poses.v, poses.w)]
+    (folder / "frames.json").write_text(json.dumps({"camera": "cam2", "gripper_width": width, "frames": taken}, indent=1))
+    (folder / "states.json").write_text(json.dumps({"states": states}))
+    if truth:
+        (folder / "states_20hz.json").write_text(json.dumps({"states": [
+            {"stamp": t, "tcp_pose": [*p.tolist(), *q.tolist()]} for t, p, q in zip(truth.t, truth.p, truth.q)]}))
+    print(f"\nsaved to {folder}")
+    print(f"frames: {watcher.taken} taken, {watcher.used} looked at, skipped {watcher.skipped}, errors {watcher.errors[-3:]}")
     print(f"states: {len(poses.t)} ({len(poses.t) / max(poses.t[-1] - poses.t[0], 1e-6):.1f}/s); twist usable: "
           f"{poses._twist_ok}")
     frames = [(st_, v, se) for st_, v, se, _ in tracker.views]
@@ -152,6 +177,7 @@ def main() -> None:
     ap.add_argument("--dx", type=float, default=0.08)
     ap.add_argument("--speed", type=float, default=0.06)
     ap.add_argument("--truth", action="store_true")
+    ap.add_argument("--still", type=float, default=3.0, help="--pass: s at rest before and after the passes")
     ap.add_argument("--weights", default=str(ROOT / "models" / "gears_ortho_v5.pt"))
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--yes", action="store_true", help="someone is at the emergency stop")
