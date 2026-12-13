@@ -211,7 +211,16 @@ def gear_policy(cell, args, table_tcp_z: float):
                 self.actor = sun_policy.Actor(args.sun_policy)
             try:
                 sun_policy.insert(
-                    self.cell, [target_pose[0], target_pose[1], seat], seated_z, self.actor, sign, args.policy_steps
+                    self.cell,
+                    [target_pose[0], target_pose[1], seat],
+                    seated_z,
+                    self.actor,
+                    sign,
+                    args.policy_steps + args.policy_extra_steps,
+                    scale=args.policy_scale,
+                    step_s=args.policy_step,
+                    lead=args.policy_lead,
+                    episode=args.policy_steps,
                 )
                 self.let_go()
                 return {**result, "contact": True}

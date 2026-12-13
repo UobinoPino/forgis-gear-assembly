@@ -185,7 +185,23 @@ def options(argv=None):
         metavar="CHECKPOINT",
         help="the sun put in by the learned policy (Isaac Lab PPO, a model_*.pt or policy.pt); the scripted way if it stops",
     )
-    p.add_argument("--policy-steps", type=int, default=160, help="... at most this many 50 ms steps (8 s, as trained)")
+    p.add_argument(
+        "--policy-steps", type=int, default=160, help="... its episode in steps, as trained (160; 120 at 10 Hz)"
+    )
+    p.add_argument(
+        "--policy-extra-steps",
+        type=int,
+        default=0,
+        help="... this many steps more than its episode before the scripted way takes over (its clock stays at the end)",
+    )
+    p.add_argument(
+        "--policy-lead",
+        type=float,
+        default=0.0025,
+        help="... how far, m, its target may run ahead of the arm (the servo lags; 0: from where the arm is)",
+    )
+    p.add_argument("--policy-step", type=float, default=0.05, help="... its control step, s, as trained (0.1 at 10 Hz)")
+    p.add_argument("--policy-scale", type=float, help="... a residual policy's share of the action, as trained (0.5)")
     p.add_argument("--policy-hover", type=float, default=0.005, help="... it starts this far above the teeth, m")
     p.add_argument("--wrench-sign", type=float, default=1.0, help="... +1 if a press reads as +Fz (used if unclear)")
     p.add_argument("--finger-axis", choices=("x", "y"), default="x", help="ring: the tool axis the fingers open along")
