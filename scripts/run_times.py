@@ -15,6 +15,7 @@ from pathlib import Path
 PHASES = (
     ("the camera's picture still changes", "photo: waiting for a still picture"),
     ("too early (try", "photo: waiting for a still picture"),
+    ("survey: ", "survey: two more photos"),
     ("running YOLO on the orthophoto", "photo: YOLO and the merge"),
     ("parts found", "choosing the step"),
     ("Type yes for the photos from straight above", "close look: to above the part, photo, YOLO"),

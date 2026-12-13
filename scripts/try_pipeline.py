@@ -59,7 +59,16 @@ from assembly import auto
 from assembly.auto import ask
 from assembly.gears import pick_and_place
 from assembly.ring import ring_pick
-from assembly.vision import close_look, coloured_blobs, numbered, photo, world_parts, yolo_parts, yolo_weights
+from assembly.vision import (
+    close_look,
+    coloured_blobs,
+    numbered,
+    photo,
+    survey_photos,
+    world_parts,
+    yolo_parts,
+    yolo_weights,
+)
 from calibrate_camera import still
 from cell_api import CellError
 
@@ -221,6 +230,12 @@ def options(argv=None):
         "arm started for a new one (back and a new photo only after a step that failed, and at the end)",
     )
     p.add_argument(
+        "--survey",
+        action="store_true",
+        help="--auto --go: the first photo, and one after a step that failed or a photo with nothing to do in it, with "
+        "two more from beside the observation pose, merged into one estimate: the parts at the table's sides too",
+    )
+    p.add_argument(
         "--place-look-first",
         action="store_true",
         help="pick and place: the photo from above the place's carrier before the gear's, not after it: the arm, over "
@@ -359,6 +374,8 @@ def main(argv=None) -> int:
         if args.sam3 or args.raw or args.json:
             p.error("--auto works on --yolo's parts (the orthophoto): not with --sam3, --raw or --json")
         args.yolo = True
+    if args.survey and (args.auto is None or not args.go):
+        p.error("--survey goes with --auto and --go (its photos are beside the observation pose)")
     if args.sam3 and args.yolo:
         p.error("--sam3 or --yolo, not both")
     ortho = args.yolo and not args.raw  # the parts come with their own height
@@ -398,6 +415,7 @@ def main(argv=None) -> int:
                 return 0
             cell.move_l(pose, speed=args.speed, acceleration=args.acceleration)
             time.sleep(0.7)
+        survey_next = args.survey  # the next photo with two more from beside it
         while True:  # one photo, the parts in it, one part pointed at or moved; then again
             state = cell.state()
             if state.get("mode") != "ready" or still(state) is False:
@@ -410,6 +428,7 @@ def main(argv=None) -> int:
                 print(f"the robot is {state.get('mode')!r} or moving: it must be ready and still")
                 return 1
             start = state["tcp_pose"]
+            more = []  # --survey: the other photos of this scene; the arm is then at the last one, not at start
 
             if args.json:
                 data = json.loads(args.json.read_text())
@@ -438,9 +457,16 @@ def main(argv=None) -> int:
                         print("the arm moved during SAM 3: the photo's pose is no longer the arm's")
                         return 1
                 elif ortho:
-                    print(f"running YOLO on the orthophoto ({weights.name})")
                     width_now = cell.gripper_state().get("width")
-                    objects, image = world_parts(image, photo_pose, width_now, weights, args.imgsz, args.conf)
+                    if survey_next:
+                        survey_next = False
+                        try:
+                            more = survey_photos(cell, args, start)
+                        except RuntimeError as e:  # a protective stop: a person looks
+                            print(f"  {e}")
+                            return auto.AUTO.end(str(e))
+                    print(f"running YOLO on the orthophoto ({weights.name})")
+                    objects, image = world_parts(image, photo_pose, width_now, weights, args.imgsz, args.conf, more)
                     (out / "found_yolo.json").write_text(json.dumps({"objects": objects}, indent=1))
                 elif args.yolo:
                     print(f"running YOLO ({weights.relative_to(ROOT) if weights.is_relative_to(ROOT) else weights})")
@@ -476,8 +502,9 @@ def main(argv=None) -> int:
                     print(f"  {o['id']}: {e}")
                     continue
                 label = f" ({o['label']})" if "label" in o else ""
-                if math.dist(x[:2], photo_pose[:2]) > args.max_dist:  # the gripper in the photo, or beyond the table
-                    print(f"  {o['id']}{label}: {math.dist(x[:2], photo_pose[:2]):.2f} m from the camera: left out")
+                far = min(math.dist(x[:2], at[:2]) for at in (photo_pose, *(shot[1] for shot in more)))
+                if far > args.max_dist:  # the gripper in the photo, or beyond the table
+                    print(f"  {o['id']}{label}: {far:.2f} m from the camera: left out")
                     continue
                 points[str(o["id"])], pixels[str(o["id"])], labels[str(o["id"])] = x, (u, v), label
                 seats[str(o["id"])], floors[str(o["id"])], plates[str(o["id"])] = (
@@ -499,7 +526,10 @@ def main(argv=None) -> int:
 
             if auto.AUTO is not None:
                 step = auto.AUTO.look(objects, points)
+                if step != "act" and more:  # no step from here: back to where the photos are taken from
+                    cell.move_l(list(start), speed=args.speed, acceleration=args.acceleration)
                 if step == "again":
+                    survey_next = args.survey
                     time.sleep(1.0)
                     continue
                 if step == "end":
@@ -633,6 +663,7 @@ def main(argv=None) -> int:
                             cell.gripper_move(min(cell.gripper_state().get("width", 0.03) + 0.015, 0.06), 40.0)
                     elif holding and ask("  Close the fingers to let the part go here? yes: ").strip().lower() == "yes":
                         cell.gripper_move(0.0, 15.0)
+                    survey_next = args.survey and status != "success"
                     if args.plan_once and auto.AUTO is not None and status == "success" and not ring:
                         # --plan-once: no way back and no new photo after a step that worked: the first photo's
                         # parts go on, less the gear just taken and the peg it went on; the next step from what is
@@ -641,8 +672,10 @@ def main(argv=None) -> int:
                         if where not in centres:
                             points.pop(where, None)
                         print("  --plan-once: the next step from the same photo, no way back to where the arm started")
-                        if auto.AUTO.look(objects, points) == "act":
+                        step = auto.AUTO.look(objects, points)
+                        if step == "act":
                             continue
+                        survey_next = args.survey and step == "again"
                         # nothing more from that photo (or the end): back and a new photo, as without --plan-once
                     ask("  Enter to go back to where the arm started: ")
                     try:

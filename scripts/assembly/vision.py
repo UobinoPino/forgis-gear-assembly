@@ -139,10 +139,40 @@ def yolo_parts(image: np.ndarray, weights: Path, imgsz: int, conf: float) -> lis
     return found
 
 
-def world_parts(image: np.ndarray, tcp_pose, gripper_width, weights: Path, imgsz: int, conf: float):
+# --survey: where the tool goes for two more photos, x, y (base frame, m), at the observation pose's height and turn.
+# With the one from the observation pose they see whole 159 of the 166 parts of six layouts (the pose alone 154); the
+# other 7 lie across the table's near edge: a survey of 25 photos does not see them whole either (2026-12-13)
+SURVEY_AT = ((0.06, 0.53), (-0.30, 0.42))
+
+
+def survey_photos(cell, args, pose) -> list[tuple]:
+    """Two more photos, beside the observation pose: [(image, tcp_pose, gripper width)], for world_parts' more. A place
+    the cell refuses is left out. The arm stays at the last one."""
+    shots = []
+    print(f"survey: {len(SURVEY_AT)} more photos, at x, y {', '.join(f'({x:+.2f}, {y:.2f})' for x, y in SURVEY_AT)} m")
+    for n, (x, y) in enumerate(SURVEY_AT, 1):
+        try:
+            cell.move_l([x, y, *pose[2:]], speed=args.speed, acceleration=args.acceleration)
+        except CellError as e:
+            print(f"  survey: not photographed from ({x:+.2f}, {y:.2f}): {e}")
+            mode = cell.state().get("mode")
+            if mode != "ready":
+                raise RuntimeError(f"the robot is {mode!r} during the survey") from e
+            continue
+        image = photo(cell, args.camera)
+        if image is None:
+            print(f"  survey: no image from ({x:+.2f}, {y:.2f})")
+            continue
+        shots.append((image, cell.state()["tcp_pose"], cell.gripper_state().get("width")))
+        cv2.imwrite(str(DATA / "try" / f"survey_{n}.jpg"), image)
+    return shots
+
+
+def world_parts(image: np.ndarray, tcp_pose, gripper_width, weights: Path, imgsz: int, conf: float, more=()):
     """The team's detector on the orthophoto (forgis_team.world, from branch vision-yolo): the photo rectified onto
     the table, the boxes turned into each part's axis and top in the base frame. Returns the parts and the
-    orthophoto with their boxes."""
+    orthophoto with their boxes. more: other photos of the same scene (image, tcp_pose, gripper width), merged with
+    it into one estimate; the orthophoto is then filled from them where this photo did not see the table."""
     from forgis_team.kit import KITS, nearest_kit
     from forgis_team.world import Locator
 
@@ -150,12 +180,16 @@ def world_parts(image: np.ndarray, tcp_pose, gripper_width, weights: Path, imgsz
     if key not in LOCATORS:  # (loading the model takes as long as a photo: once)
         LOCATORS[key] = Locator(weights, imgsz=imgsz, conf=conf)
     locator = LOCATORS[key]
-    view, seen = locator.look(image, tcp_pose, gripper_width)
-    parts, carriers = locator.merge([(view, seen)])
+    views = [locator.look(*shot) for shot in ((image, tcp_pose, gripper_width), *more)]
+    parts, carriers = locator.merge(views)
+    view = views[0][0]
     for part in locator.dropped:
         print(f"  left out: {part.cls} at ({part.x:.3f}, {part.y:.3f}), {part.note}")
     order = {"gear": 0, "peg": 1, "carrier": 2, "ring": 3}
-    drawn, found = view.image.copy(), []
+    drawn, found, covered = view.image.copy(), [], view.valid.copy()
+    for other, _ in views[1:]:
+        new = other.valid & ~covered
+        drawn[new], covered = other.image[new], covered | new
     for part in sorted(parts, key=lambda q: (order[q.cls], -q.conf)):
         u0, v0, u1, v1 = (round(float(b)) for b in part.seen[0].box)
         cv2.rectangle(drawn, (u0, v0), (u1, v1), (0, 255, 0), 2)
