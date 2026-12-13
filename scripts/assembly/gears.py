@@ -52,7 +52,10 @@ def gear_policy(cell, args, table_tcp_z: float):
                         self.centre_across(baseline)
                 return result
             if self.seated_z is not None and result["contact"]:
-                result = self.mesh(target_pose, z_start, z_floor, baseline, result)
+                if args.sun_policy and not self.peg:
+                    result = self.learned(target_pose, z_start, z_floor, baseline, result)
+                else:
+                    result = self.mesh(target_pose, z_start, z_floor, baseline, result)
             for _ in range(3):
                 if not result["contact"] or read_wrench_delta(self.cell, baseline)["abs_dfz"] < args.unload_force:
                     break
@@ -101,6 +104,41 @@ def gear_policy(cell, args, table_tcp_z: float):
                     return
                 print(f"      Fingers still at {width * 1000:.1f} mm with {force:.0f} N: once more, harder")
             raise RuntimeError("the fingers do not close: they are wedged in the gear's bore")
+
+        def learned(self, target_pose, z_start, z_floor, baseline, result):
+            """The sun among the planets by the learned policy (assembly/sun_policy.py): lifted off the teeth to where
+            it started in simulation (a few mm above them), then 20 Hz of policy until it is in place. If the
+            policy stops (force, time, the arm), the scripted method (mesh) carries on from there."""
+            from assembly import sun_policy
+
+            if self.pick_contact_z is not None and self.seat_rise is not None:
+                seat = self.pick_contact_z + self.seat_rise  # the tool once the sun is on the plate
+                seated_z = seat + args.mesh_margin
+            else:
+                seated_z = self.seated_z
+                seat = seated_z - args.mesh_margin
+            dfz = float(result.get("dfz_n", 0.0))
+            sign = (1.0 if dfz > 0 else -1.0) if abs(dfz) >= 2.0 else args.wrench_sign
+            print(f"      Pressing on the teeth read {dfz:+.1f} N vertically: the policy's force sign is {sign:+.0f}")
+            here = self.cell.state()["tcp_pose"]
+            self.cell.move_l([*here[:2], here[2] + args.policy_hover, *here[3:7]], speed=0.01)  # off the teeth
+            time.sleep(0.3)
+            if self.actor is None:
+                self.actor = sun_policy.Actor(args.sun_policy)
+            try:
+                sun_policy.insert(
+                    self.cell, [target_pose[0], target_pose[1], seat], seated_z, self.actor, sign, args.policy_steps
+                )
+                self.let_go()
+                return {**result, "contact": True}
+            except sun_policy.Abort as e:
+                print(f"      [POLICY STOPPED] {e}: the scripted method carries on from here")
+            for _ in range(4):  # never left pressed before the scripted method starts
+                if read_wrench_delta(self.cell, baseline)["abs_dfz"] < args.unload_force:
+                    break
+                self._safe_backoff_z(0.0015, baseline, "Ease")
+                time.sleep(0.1)
+            return self.mesh(target_pose, z_start, z_floor, baseline, result)
 
         def mesh(self, target_pose, z_start, z_floor, baseline, result):
             """The sun among the planets: it stopped on their teeth, not on the plate. Held firmly it can neither
@@ -201,6 +239,7 @@ def gear_policy(cell, args, table_tcp_z: float):
     policy = Gentle(cell, config=config, calibration={"surface_z_m": table_tcp_z})
     policy.unload_at = policy.seated_z = policy.pick_contact_z = policy.seat_rise = None
     policy.peg = policy.not_seated = False
+    policy.actor = None
     return policy
 
 

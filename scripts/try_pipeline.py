@@ -10,6 +10,7 @@ python scripts/try_pipeline.py --z 0.016 --json x_sam3.json --state frames/x.jso
 python scripts/try_pipeline.py --auto --go --fast           # the whole assembly, no key pressed (see assembly/auto.py)
 python scripts/try_pipeline.py --auto green --auto-time 0   # only the green kit, without a time limit
 python scripts/try_pipeline.py --demo                       # the demonstration: yellow, then green, 10 minutes
+python scripts/try_pipeline.py --demo --sun-policy models/sun_policy.pt   # the sun by the learned policy
 
 --sam3 needs torch, transformers and pillow, and the model facebook/sam3 from Hugging Face (see localization.py);
 about 40 s on a CPU, the arm staying still meanwhile. --yolo needs ultralytics (pip install ultralytics) and the
@@ -151,6 +152,14 @@ def main(argv=None) -> int:
     p.add_argument("--mesh-depth", type=float, default=0.001, help="... no push deeper than this below in place, m")
     p.add_argument("--release-force", type=float, default=60.0, help="... the fingers close with this force, N")
     p.add_argument("--mesh-margin", type=float, default=0.003, help="... in place: within this of the plate, m")
+    p.add_argument(
+        "--sun-policy",
+        metavar="CHECKPOINT",
+        help="the sun put in by the learned policy (Isaac Lab PPO, a model_*.pt or policy.pt); the scripted way if it stops",
+    )
+    p.add_argument("--policy-steps", type=int, default=160, help="... at most this many 50 ms steps (8 s, as trained)")
+    p.add_argument("--policy-hover", type=float, default=0.005, help="... it starts this far above the teeth, m")
+    p.add_argument("--wrench-sign", type=float, default=1.0, help="... +1 if a press reads as +Fz (used if unclear)")
     p.add_argument("--finger-axis", choices=("x", "y"), default="x", help="ring: the tool axis the fingers open along")
     p.add_argument(
         "--ring-side", choices=("+", "-"), help="ring: which side of it to take (default: the freer, nearer)"
