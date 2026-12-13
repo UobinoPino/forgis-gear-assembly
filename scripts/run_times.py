@@ -31,6 +31,7 @@ PHASES = (
     ("[6/8]", "transit"),
     ("[7/8]", "place: down to the search height"),
     ("Still on the teeth", "sun: meshing tries"),
+    ("Release wiggle", "sun: shaken off the fingers"),
     ("Touchdown result", "place: after the contact"),
     ("[8/8]", "place: let go and retract"),
     ("pick and place:", "after the step"),

@@ -156,6 +156,16 @@ def options(argv=None):
     p.add_argument("--release-force", type=float, default=60.0, help="... the fingers close with this force, N")
     p.add_argument("--mesh-margin", type=float, default=0.003, help="... in place: within this of the plate, m")
     p.add_argument(
+        "--release-wiggle",
+        type=float,
+        nargs="?",
+        const=6.0,
+        default=0.0,
+        metavar="DEGREES",
+        help="a sun in place and let go: the wrist turned this much each way (6 if no number is given) with the "
+        "fingers closed in its bore, then the first 10 mm up slowly, so that it does not come up with them",
+    )
+    p.add_argument(
         "--sun-policy",
         metavar="CHECKPOINT",
         help="the sun put in by the learned policy (Isaac Lab PPO, a model_*.pt or policy.pt); the scripted way if it stops",
@@ -241,6 +251,8 @@ def options(argv=None):
     args = p.parse_args(argv)
     if args.demo:  # the demonstration: the yellow kit, then the green one, at the faster free moves, in 10 minutes
         args.auto, args.fast = ["yellow", "green"], True
+    if not 0.0 <= args.release_wiggle <= 20.0:
+        p.error("--release-wiggle: from 0 (off) to 20 degrees")
     for name, slow, fast in (
         ("speed", 0.03, 0.20),
         ("acceleration", 0.2, 0.5),

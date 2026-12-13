@@ -87,6 +87,8 @@ def gear_policy(cell, args, table_tcp_z: float):
                     break
                 self._safe_backoff_z(args.unload, baseline, "Unload")
                 time.sleep(0.1)
+            if args.release_wiggle and result["contact"] and self.seated_z is not None and not self.not_seated:
+                self.shake_off(args.release_wiggle)  # a sun in place, let go, the wrist no longer pressing
             if result["contact"] and self.seated_z is None:
                 # a planet on its peg: let go here, as soon as the force is gone, firmly and checked (at 15 N, as
                 # the cycle's own release, the fingers stayed wedged in a black gear's bore and carried it away)
@@ -130,6 +132,26 @@ def gear_policy(cell, args, table_tcp_z: float):
                     return
                 print(f"      Fingers still at {width * 1000:.1f} mm with {force:.0f} N: once more, harder")
             raise RuntimeError("the fingers do not close: they are wedged in the gear's bore")
+
+        def shake_off(self, degrees: float):
+            """--release-wiggle: a sun in place and let go can still come up with the closed fingers (seen on
+            2026-12-13, the fingers measured closed: held by friction, not by the grip). So, the fingers closed in
+            its bore: the wrist turned a little each way and back to where it was, then the first 10 mm up slowly,
+            for the gear to stay behind. The cycle's own retract goes on from there."""
+            pose = list(self.cell.state()["tcp_pose"])
+            turns = [rotate_quat_about_base_z(pose[3:7], a).tolist() for a in (degrees, -degrees)]
+            print(f"      Release wiggle: the wrist +{degrees:.0f}, -{degrees:.0f}, 0 deg, then 10 mm up at 5 mm/s")
+            moves = [([*pose[:3], *quat], 0.02) for quat in (*turns, pose[3:7])]
+            moves.append(([*pose[:2], pose[2] + 0.010, *pose[3:7]], 0.005))
+            for target, speed in moves:
+                try:
+                    self.cell.move_l(target, speed=speed)
+                except CellError as e:
+                    if "aborted: the arm stopped" not in str(e):
+                        raise
+                mode = self.cell.state().get("mode")
+                if mode != "ready":
+                    raise RuntimeError(f"the robot is {mode!r} after letting the sun go")
 
         def learned(self, target_pose, z_start, z_floor, baseline, result):
             """The sun among the planets by the learned policy (assembly/sun_policy.py): lifted off the teeth to where
