@@ -231,7 +231,16 @@ python scripts/synth_ortho.py --preview 6                 # a look at the synthe
 python scripts/synth_ortho.py                             # datasets/gears_ortho_v2 (~25 min on a laptop)
 python scripts/train_yolo.py --data datasets/gears_ortho_v2/data_realval.yaml --imgsz 1216 --device 0 --epochs 80 --name gears_ortho_v2
 python scripts/locate_world.py data/captures/bench_1      # photos -> data/world/bench_1/parts.json
+python scripts/bench_scene.py data/world/bench_1/parts.json --kit red   # inventory, CAD on the photos, 3D scene
 ```
+
+- `bench_scene.py` (`forgis_team.scene`, `pip install -e ".[scene]"`) checks the survey against reality: every
+  part's CAD (the organisers' STL, `TEAM_CAD_DIR` in `.env`) placed where the survey found it, its outline drawn
+  over each photo (`data/world/<session>/cad/*_cad.jpg`: it should sit on its part) and in a 3D scene with the
+  table's photo and the survey's cameras (`scene.rrd`: `rerun data/world/<session>/scene.rrd`). It counts the parts
+  by colour and says whether a colour's kit (1 carrier, 5 gears, 1 ring) can be assembled, with which parts and
+  where, or what is missing (and the same-size parts of other colours). In code: `Bench.from_world(*loc.merge(views))`
+  then `bench.kit_for("red")`. A carrier is turned by its pegs; a gear's or a ring's turn is not measured (0).
 
 - `data_realval.yaml` trains on the synthetic images and validates on `datasets/real_ortho_v1`: 28 real orthophotos
   of the bench labelled by what all of them agree on (`locate_world.py --labels`: the merged parts drawn back into
