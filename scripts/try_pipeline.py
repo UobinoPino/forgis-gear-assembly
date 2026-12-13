@@ -156,7 +156,12 @@ def main(argv=None) -> int:
     p.add_argument("--ring-press", type=float, default=6.0, help="ring: its rim is touched with this, N")
     p.add_argument("--ring-press-max", type=float, default=15.0, help="ring: ... up to this if a side stays high, N")
     p.add_argument("--ring-kit", type=int, choices=(130, 140, 150, 160), help="ring: its kit, instead of the photo's")
-    p.add_argument("--no-close-look", action="store_true", help="ring: no second photo from above the carrier")
+    p.add_argument(
+        "--no-close-look",
+        action="store_true",
+        help="no second photo from straight above: of the carrier and the ring (ring), of the gear before it is "
+        "taken and of the carrier's centre before a sun is put on it (gears)",
+    )
     p.add_argument("--ring-lift", type=float, default=0.08, help="ring: how high it is lifted, m")
     p.add_argument("--grasp-mode", choices=("force", "stepped"), default="force", help="as gear_pick_place.py")
     p.add_argument("--step-confirm", action="store_true", help='pick and place: type "go" before every step')
@@ -407,6 +412,22 @@ def main(argv=None) -> int:
                             print(
                                 "  NOTE: that is not a gear onto a peg or a carrier's centre. Look at the two numbers in found.jpg again."
                             )
+                        if ortho and not args.no_close_look and not args.plan_only and "gear" in labels[choice]:
+                            # the first photo is tilted and from afar: the gear (and the carrier's centre for a sun)
+                            # seen again from straight above, before the fingers go into its bore
+                            question = "  Someone at the emergency stop? Type yes for the photos from straight above: "
+                            if ask(question).strip().lower() != "yes":
+                                continue
+                            seen = close_look(cell, cal, args, weights, start, points[choice], "gear")
+                            if seen:
+                                points[choice], floors[choice] = np.array(seen["base"]), seen.get("floor")
+                            if where in centres:
+                                seen = close_look(cell, cal, args, weights, start, place_point, "carrier")
+                                if seen:
+                                    place_point = np.array(seen["base"])
+                                    if args.place_z is not None:
+                                        place_point[2] = args.place_z
+                                    seats[where], plates[where] = seen.get("seated"), seen.get("plate")
                         try:
                             both = floors[choice] is not None and plates[where] is not None
                             rise = plates[where] - floors[choice] if both else None

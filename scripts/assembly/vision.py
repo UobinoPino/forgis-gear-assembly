@@ -185,10 +185,15 @@ def numbered(found) -> list[dict]:
 
 
 def close_look(cell, cal, args, weights, start, centre, what: str) -> dict | None:
-    """A second photo of one part (what: "carrier" or "ring") with the tool straight down and the camera above
-    the part's axis: seen from near and without slant, its axis, size and turn are measured much better than in
-    the first photo, taken tilted and from afar. Returns the part as world_parts gives it, or None (not reached,
-    or not found again)."""
+    """A second photo of one part (what: "carrier", "ring" or "gear") with the tool straight down and the camera
+    above the part's axis: seen from near and without slant, its axis, size and turn are measured much better than
+    in the first photo, taken tilted and from afar (2026-12-13: gears 2-3 mm off from the first photo, the yellow
+    ones far from the camera most, the fingers pushing them as they opened in the bore). Returns the part as
+    world_parts gives it, or None (not reached, or not found again)."""
+
+    def is_it(o):  # a carrier's centre and a ring carry their own key; a gear its class
+        return what in o if what in ("carrier", "ring") else o.get("cls") == what
+
     quat = straight_down(start[3:])
     camera = quat_to_matrix(quat) @ cal.tcp_T_camera[:3, 3]  # the camera from the TCP, base frame
     pose = [centre[0] - camera[0], centre[1] - camera[1], start[2], *quat]
@@ -206,7 +211,8 @@ def close_look(cell, cal, args, weights, start, centre, what: str) -> dict | Non
         here = cell.state()["tcp_pose"]
         objects, drawn = world_parts(image, here, cell.gripper_state().get("width"), weights, args.imgsz, args.conf)
         cv2.imwrite(str(DATA / "try" / f"found_close_{what}.jpg"), drawn)
-        near = [o for o in objects if what in o and math.dist(o["base"][:2], centre[:2]) < 0.03]
+        reach = 0.02 if what == "gear" else 0.03  # (a gear's neighbours can be 5 cm away)
+        near = [o for o in objects if is_it(o) and math.dist(o["base"][:2], centre[:2]) < reach]
         if not near:
             print(f"  the {what} was not found again in the photo from above: the first photo's is used")
             return None
@@ -223,13 +229,15 @@ def close_look(cell, cal, args, weights, start, centre, what: str) -> dict | Non
     else:
         print(f"  the photos from above do not agree on the {what}: the first photo's is used")
         return None
-    more = (
-        f"a planet's place at {best['carrier']['yaw']:.1f} deg"
-        if what == "carrier"
-        else f"it measures {best['d'] * 1000:.1f} mm across: the {best['ring']['kit']} kit"
-    )
+    if what == "carrier":
+        more = f"a planet's place at {best['carrier']['yaw']:.1f} deg"
+    elif what == "ring":
+        more = f"it measures {best['d'] * 1000:.1f} mm across: the {best['ring']['kit']} kit"
+    else:
+        more = f"({best['label']})"
+    dx, dy = (best["base"][0] - centre[0]) * 1000, (best["base"][1] - centre[1]) * 1000
     print(
         f"  from above: the {what}'s axis at x {best['base'][0]:.4f}  y {best['base'][1]:.4f} "
-        f"({moved:.1f} mm from the first photo's), {more}"
+        f"({moved:.1f} mm from the first photo's: dx {dx:+.1f}, dy {dy:+.1f}), {more}"
     )
     return best
