@@ -126,7 +126,7 @@ def options(argv=None):
     p.add_argument("--table-z", type=float, default=0.004, help="pick and place: the table's height, base frame, m")
     p.add_argument("--retract", type=float, default=0.08, help="pick and place: how far up after the release, m")
     p.add_argument("--touch-force", type=float, default=6.0, help="pick and place: contact = this force change, N")
-    p.add_argument("--touch-speed", type=float, help="pick and place: speed of the last descent, m/s (0.004)")
+    p.add_argument("--touch-speed", type=float, help="pick and place: speed of the last descent, m/s (0.002)")
     p.add_argument(
         "--pre-touch",
         type=float,
@@ -246,7 +246,9 @@ def options(argv=None):
         ("acceleration", 0.2, 0.5),
         ("speed_transit", 0.08, 0.20),
         ("speed_approach", 0.03, 0.06),
-        ("touch_speed", 0.004, 0.004),  # (8 mm/s stopped too late on the table: a protective stop)
+        # (8 mm/s stopped too late on the table: a protective stop; 4 mm/s pressed the fingers on it at 26-80 N
+        # when state(), the wrench, took 150-400 ms over the Wi-Fi, 2026-12-13 afternoon)
+        ("touch_speed", 0.002, 0.002),
         ("pre_touch", 0.015, 0.008),
     ):
         if getattr(args, name) is None:
