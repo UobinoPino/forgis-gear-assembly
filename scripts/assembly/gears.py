@@ -1,6 +1,7 @@
 """A gear picked from inside its bore and placed: the teammate's policy (scripts/gear_grasp), never left pressed
 on a part, and the sun worked in among the planets."""
 
+import math
 import sys
 import time
 
@@ -47,6 +48,8 @@ def gear_policy(cell, args, table_tcp_z: float):
             if list(target_pose[:3]) != self.unload_at:  # the pick: its own lift follows at once, and the
                 if result["contact"]:  # fingers must stay deep in the bore (they taper: held near the tip, it slips)
                     self.pick_contact_z = float(result["z_contact"])
+                    if args.centre_turn:
+                        self.centre_across(baseline)
                 return result
             if self.seated_z is not None and result["contact"]:
                 result = self.mesh(target_pose, z_start, z_floor, baseline, result)
@@ -55,7 +58,37 @@ def gear_policy(cell, args, table_tcp_z: float):
                     break
                 self._safe_backoff_z(args.unload, baseline, "Unload")
                 time.sleep(0.1)
+            if result["contact"] and self.seated_z is None:
+                # a planet on its peg: let go here, as soon as the force is gone, firmly and checked (at 15 N, as
+                # the cycle's own release, the fingers stayed wedged in a black gear's bore and carried it away)
+                self.let_go()
             return result
+
+        def centre_across(self, baseline):
+            """The gear pushed onto the tool's axis across the fingers too. The fingers open along one axis only:
+            they centre the bore along it, but across it the gear stays where the photo put the fingers
+            (13 December: every yellow planet let go 7 mm across, on its peg's edge). So, at the bottom of the
+            bore: up 1 mm, wrist turned 90 deg, fingers opened once (the bore is pushed onto the axis that way),
+            closed, wrist turned back. The grasp that follows centres it along the other axis."""
+            self._safe_backoff_z(0.001, baseline, "Centre")
+            here = list(self.cell.state()["tcp_pose"])
+            turned = rotate_quat_about_base_z(here[3:7], 90.0).tolist()
+
+            def turn(quat):
+                try:
+                    self.cell.move_l([*here[:3], *quat], speed=0.05)
+                except CellError as e:
+                    if "aborted: the arm stopped" not in str(e):
+                        raise
+
+            turn(turned)
+            got = self.cell.gripper_move(args.centre_width, args.centre_force)
+            time.sleep(0.15)
+            width = float(self.cell.gripper_state().get("width", got.get("width", 0.0)))
+            self.cell.gripper_move(0.0, args.release_force)
+            time.sleep(0.15)
+            turn(here[3:7])
+            print(f"      Centred across the fingers: opened to {width * 1000:.1f} mm with the wrist turned 90 deg")
 
         def let_go(self):
             """The fingers closed at once, here, before any lift: firmly, and checked."""
@@ -74,7 +107,13 @@ def gear_policy(cell, args, table_tcp_z: float):
             lie flat nor centre itself, so, as a hand does: let it go a little (the fingers stay in the bore, it
             lies on the planets by its weight), push it down gently with the fingers' taper, and if it is still
             high hold it lightly, turn it a few degrees (a planet it has entered turns with it) and let go again.
-            Wider turns each time, then also 1 mm to each side. Not seated at the end: held again, not released."""
+            Wider turns each time, then also 1 mm to each side.
+            A planet onto its peg the same way (self.peg), but with no turn: a peg is round. It stops on the peg's
+            top when it is off by more than the chamfers take (13 December: every planet stopped 7 mm high, and
+            only fell on by itself when it was let go near enough); pushed down gently there, then 1.5 mm to each
+            of eight sides, until it slides down the peg onto the plate.
+            Not in place at the end: let go where it lies (on the teeth or on the peg), not carried away and
+            dropped from higher up; self.not_seated says so."""
             if self.pick_contact_z is not None and self.seat_rise is not None:
                 # in place, the tool is as high above the plate as it was above the table when it took the gear
                 self.seated_z = self.pick_contact_z + self.seat_rise + args.mesh_margin
@@ -89,14 +128,22 @@ def gear_policy(cell, args, table_tcp_z: float):
             loose = max(held - args.mesh_loosen, 0.0)
             x, y, quat = target_pose[0], target_pose[1], list(target_pose[3:7])
             sides = [(0, 0), (1, 0), (0, 1), (-1, 0), (0, -1)]
+            if self.peg:  # here, then 1.5 mm to each of eight sides; no turn
+                ring = [(math.cos(math.radians(45 * k)), math.sin(math.radians(45 * k))) for k in range(8)]
+                pushes = [(0.0, 0.0)] + [(c * args.peg_side, s * args.peg_side) for c, s in ring]
+            else:  # here twice, then 1 mm to each side, round again
+                pushes = [
+                    tuple(v * args.mesh_side for v in (sides[(n - 1) % 5] if n >= 2 else (0, 0)))
+                    for n in range(args.mesh_tries)
+                ]
 
             def ready():
                 mode = self.cell.state().get("mode")
                 if mode != "ready":
                     raise RuntimeError(f"the robot is {mode!r} after the contact")
 
-            for n in range(args.mesh_tries):
-                self.cell.gripper_move(loose, self.cfg.release_force_n)  # let go a little: it lies flat
+            for n, (dx, dy) in enumerate(pushes):
+                self.cell.gripper_move(loose, 15.0)  # let go a little: it lies flat
                 time.sleep(0.3)
                 for _ in range(4):  # never start a guarded descent while pressed: its stop would come too early
                     if read_wrench_delta(self.cell, baseline)["abs_dfz"] < args.unload_force:
@@ -105,8 +152,7 @@ def gear_policy(cell, args, table_tcp_z: float):
                     time.sleep(0.1)
                 else:
                     raise RuntimeError("still pressed on the part after letting go and lifting 6 mm")
-                dx, dy = sides[(n - 1) % 5] if n >= 2 else (0, 0)
-                push = [x + dx * args.mesh_side, y + dy * args.mesh_side, target_pose[2], *quat]
+                push = [x + dx, y + dy, target_pose[2], *quat]
                 result = super()._run_force_touchdown(push, z_start, z_floor, baseline)  # push it down
                 ready()
                 here = self.cell.state()["tcp_pose"]
@@ -114,6 +160,9 @@ def gear_policy(cell, args, table_tcp_z: float):
                     print(f"      Seated at try {n + 1}: Z={here[2] * 1000:.2f} mm (below {self.seated_z * 1000:.2f})")
                     self.let_go()
                     return {**result, "contact": True}
+                if self.peg:
+                    print(f"      Still on the peg's top (Z={here[2] * 1000:.2f} mm): try {n + 1}, a little to a side")
+                    continue
                 angle = (n // 2 + 1) * args.mesh_step * (1 if n % 2 == 0 else -1)  # +s, -s, +2s, -2s, ...
                 print(f"      Still on the teeth (Z={here[2] * 1000:.2f} mm): try {n + 1}, turning to {angle:+.0f} deg")
                 self.cell.gripper_move(held + 0.004, args.mesh_force)  # hold it lightly
@@ -126,9 +175,11 @@ def gear_policy(cell, args, table_tcp_z: float):
                     if "aborted: the arm stopped" not in str(e):
                         raise
                 ready()
-            print("      [NOT SEATED] still on the planets' teeth: held again, not released")
-            self.cell.gripper_move(held + 0.004, self.cfg.grasp_force_n)
-            return {**result, "contact": False}
+            where = "on the peg's top" if self.peg else "on the planets' teeth"
+            print(f"      [NOT SEATED] still {where}: let go there (not carried away and dropped from higher up)")
+            self.not_seated = True
+            self.let_go()
+            return {**result, "contact": True}
 
     from scripts.gear_grasp.cell_helpers import read_wrench_delta, rotate_quat_about_base_z
 
@@ -142,15 +193,18 @@ def gear_policy(cell, args, table_tcp_z: float):
         speed_transit_m_s=args.speed_transit,
         speed_approach_m_s=args.speed_approach,
         relax_backoff_m=0.001,
+        release_force_n=args.release_force,  # a part let go at its place: firmly (at 15 N they stayed wedged)
+        pre_touchdown_offset_m=args.pre_touch,
         relax_retract_m=args.retract,
         step_confirm=args.step_confirm,
     )
     policy = Gentle(cell, config=config, calibration={"surface_z_m": table_tcp_z})
     policy.unload_at = policy.seated_z = policy.pick_contact_z = policy.seat_rise = None
+    policy.peg = policy.not_seated = False
     return policy
 
 
-def pick_and_place(cell, cal, args, pick_point, place_point, quat, seated=None, rise=None) -> str:
+def pick_and_place(cell, cal, args, pick_point, place_point, quat, seated=None, rise=None, peg=False) -> str:
     """One cycle: the tip into the part at pick_point, the part put down at place_point (tops, base frame).
     seated: for a sun, the tip's height below which it sits on the plate, not on the planets' teeth (a first
     guess); rise: how much higher the plate is than what the gear lies on now (the measure used once it is picked)."""
@@ -159,6 +213,8 @@ def pick_and_place(cell, cal, args, pick_point, place_point, quat, seated=None, 
     table = cal.tcp_for_tip([pick_point[0], pick_point[1], args.table_z], quat)[2]
     policy = gear_policy(cell, args, table)
     policy.unload_at = list(place[:3])
+    if peg:  # a planet: put on its peg and let go there, as before (pushed and moved about, it was not better)
+        seated = None
     if seated is not None:
         policy.seated_z = cal.tcp_for_tip([place_point[0], place_point[1], seated], quat)[2]
         policy.seat_rise = rise
@@ -172,4 +228,7 @@ def pick_and_place(cell, cal, args, pick_point, place_point, quat, seated=None, 
         return "plan only"
     if ask("  Someone at the emergency stop? Type yes to pick and place: ").strip().lower() != "yes":
         return "not started"
-    return policy.execute_cycle(pick, place)["status"]
+    status = policy.execute_cycle(pick, place)["status"]
+    if status == "success" and policy.not_seated:
+        return "not seated: let go where it stopped"
+    return status

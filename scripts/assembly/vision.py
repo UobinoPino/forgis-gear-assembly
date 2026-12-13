@@ -104,7 +104,7 @@ def world_parts(image: np.ndarray, tcp_pose, gripper_width, weights: Path, imgsz
     """The team's detector on the orthophoto (forgis_team.world, from branch vision-yolo): the photo rectified onto
     the table, the boxes turned into each part's axis and top in the base frame. Returns the parts and the
     orthophoto with their boxes."""
-    from forgis_team.kit import nearest_kit
+    from forgis_team.kit import KITS, nearest_kit
     from forgis_team.world import Locator
 
     key = (str(weights), imgsz, conf)
@@ -135,6 +135,12 @@ def world_parts(image: np.ndarray, tcp_pose, gripper_width, weights: Path, imgsz
                 "role": part.role,
             }
         )
+        if part.cls == "peg" and part.kit_size in KITS:  # a planet put on it: where it is in place
+            plane = locator.ortho
+            table = float((plane.d - plane.n[0] * part.x - plane.n[1] * part.y) / plane.n[2])
+            kit = KITS[part.kit_size]
+            found[-1]["plate"] = table + kit.plate_top / 1000
+            found[-1]["seated"] = table + (kit.plate_top + 8.0) / 1000  # the tip below this: on the plate
         if part.cls == "ring":  # its wall, from the kit its measured diameter says
             kit = nearest_kit("ring", part.d)[0]
             found[-1]["ring"] = {"od": kit.ring_od / 1000, "id": kit.ring_id / 1000, "kit": kit.size}
@@ -170,6 +176,7 @@ def world_parts(image: np.ndarray, tcp_pose, gripper_width, weights: Path, imgsz
                     "planets": held,
                     "ring": c.ring is not None,
                     "free": free,
+                    "pegs": None if c.pegs is None else [[float(a) / 1000, float(b) / 1000] for a, b in c.pegs],
                 },
             }
         )
@@ -223,6 +230,7 @@ def close_look(cell, cal, args, weights, start, centre, what: str) -> dict | Non
     else:
         print(f"  the photos from above do not agree on the {what}: the first photo's is used")
         return None
+    best = {**best, "seen_pegs": [o["base"][:2] for o in objects if o.get("cls") == "peg"]}  # bare pegs, seen
     more = (
         f"a planet's place at {best['carrier']['yaw']:.1f} deg"
         if what == "carrier"

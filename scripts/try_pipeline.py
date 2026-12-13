@@ -9,6 +9,7 @@ python scripts/try_pipeline.py --z 0.016 --yolo --raw --weights runs/gears_v1/we
 python scripts/try_pipeline.py --z 0.016 --json x_sam3.json --state frames/x.json    # SAM 3's saved detections
 python scripts/try_pipeline.py --auto --go --fast           # the whole assembly, no key pressed (see assembly/auto.py)
 python scripts/try_pipeline.py --auto green --auto-time 0   # only the green kit, without a time limit
+python scripts/try_pipeline.py --demo                       # the demonstration: yellow, then green, 10 minutes
 
 --sam3 needs torch, transformers and pillow, and the model facebook/sam3 from Hugging Face (see localization.py);
 about 40 s on a CPU, the arm staying still meanwhile. --yolo needs ultralytics (pip install ultralytics) and the
@@ -74,6 +75,11 @@ def main(argv=None) -> int:
         help="the whole assembly without an operator (with --yolo's parts): one yes at the start, then for each "
         "carrier seen (or only those of the colours given, in that order) its four planets, its sun, its ring",
     )
+    p.add_argument(
+        "--demo",
+        action="store_true",
+        help="the demonstration: --auto yellow green --fast (the yellow kit, then the green one; --auto-time applies)",
+    )
     p.add_argument("--auto-time", type=float, default=600.0, help="--auto: the run ends after this, s (0: no limit)")
     p.add_argument(
         "--auto-tries",
@@ -90,8 +96,9 @@ def main(argv=None) -> int:
     p.add_argument(
         "--fast",
         action="store_true",
-        help="the free moves faster: --speed 0.20, --acceleration 0.5, --speed-transit 0.20, --speed-approach 0.06 "
-        "(every descent by force, and the ring's search, as they are)",
+        help="the free moves faster: --speed 0.20, --acceleration 0.5, --speed-transit 0.20, --speed-approach 0.06; "
+        "a gear's descents by force from 8 mm above (--pre-touch 0.008); the ring's "
+        "search as it is",
     )
     p.add_argument("--speed-transit", type=float, help="pick and place: from the pick to the place, m/s (0.08)")
     p.add_argument("--speed-approach", type=float, help="pick and place: down to a part and up from it, m/s (0.03)")
@@ -115,7 +122,22 @@ def main(argv=None) -> int:
     p.add_argument("--table-z", type=float, default=0.004, help="pick and place: the table's height, base frame, m")
     p.add_argument("--retract", type=float, default=0.08, help="pick and place: how far up after the release, m")
     p.add_argument("--touch-force", type=float, default=6.0, help="pick and place: contact = this force change, N")
-    p.add_argument("--touch-speed", type=float, default=0.004, help="pick and place: speed of the last descent, m/s")
+    p.add_argument("--touch-speed", type=float, help="pick and place: speed of the last descent, m/s (0.004)")
+    p.add_argument(
+        "--pre-touch",
+        type=float,
+        help="pick and place: that descent begins this far above the part, m (0.015; --fast 0.008)",
+    )
+    p.add_argument(
+        "--peg-side", type=float, default=0.0015, help="a planet on its peg's top: pushed this far to the sides, m"
+    )
+    p.add_argument(
+        "--centre-turn",
+        action="store_true",
+        help="pick: also centre the gear across the fingers (wrist turned 90 deg, fingers opened once)",
+    )
+    p.add_argument("--centre-width", type=float, default=0.032, help="... the fingers opened to at most this, m")
+    p.add_argument("--centre-force", type=float, default=40.0, help="... with this force, N")
     p.add_argument("--pick-backoff", type=float, default=0.001, help="pick: lift off the table before the grasp, m")
     p.add_argument("--unload", type=float, default=0.0015, help="place: lift at once after the contact, m")
     p.add_argument("--unload-force", type=float, default=2.0, help="... until the force change is below this, N")
@@ -173,11 +195,15 @@ def main(argv=None) -> int:
         "--bottom", type=float, default=0.58, help="blobs below this share of the height are left out (gripper)"
     )
     args = p.parse_args(argv)
+    if args.demo:  # the demonstration: the yellow kit, then the green one, at the faster free moves, in 10 minutes
+        args.auto, args.fast = ["yellow", "green"], True
     for name, slow, fast in (
         ("speed", 0.03, 0.20),
         ("acceleration", 0.2, 0.5),
         ("speed_transit", 0.08, 0.20),
         ("speed_approach", 0.03, 0.06),
+        ("touch_speed", 0.004, 0.004),  # (8 mm/s stopped too late on the table: a protective stop)
+        ("pre_touch", 0.015, 0.008),
     ):
         if getattr(args, name) is None:
             setattr(args, name, fast if args.fast else slow)
@@ -403,11 +429,50 @@ def main(argv=None) -> int:
                             print(
                                 "  NOTE: that is not a gear onto a peg or a carrier's centre. Look at the two numbers in found.jpg again."
                             )
+                        if ortho and not args.no_close_look and not args.plan_only and centres:
+                            # the place seen again from straight above its carrier: seen from afar and aslant,
+                            # a peg or a carrier's centre can be some mm off (13 December: every yellow planet
+                            # was let go 7 mm from its peg and stayed on its edge)
+                            peg = labels[where].startswith(" (peg")
+                            from forgis_team.kit import KITS
+
+                            def owner_off(c, place_point=place_point, peg=peg):
+                                d = math.dist(c["base"][:2], place_point[:2]) * 1000
+                                return abs(d - KITS[c["carrier"]["kit"]].peg_r) if peg else d
+
+                            owner = min(centres.values(), key=owner_off)
+                            question = "  Someone at the emergency stop? Type yes for the photo from straight above: "
+                            if owner_off(owner) < 12.0 and ask(question).strip().lower() == "yes":
+                                seen = close_look(cell, cal, args, weights, start, owner["base"], "carrier")
+                                new = None
+                                if seen and peg:  # the peg itself as seen from above; else where the fit puts it
+                                    near = seen.get("seen_pegs") or seen["carrier"].get("pegs") or []
+                                    if near:
+                                        new = min(near, key=lambda q: math.dist(q, place_point[:2]))
+                                elif seen and not peg:
+                                    new = seen["base"][:2]
+                                if new is not None and math.dist(new, place_point[:2]) < 0.012:
+                                    print(
+                                        f"  from above the {'peg' if peg else 'centre'} is at x {new[0]:.4f}  y "
+                                        f"{new[1]:.4f}: {math.dist(new, place_point[:2]) * 1000:.1f} mm from the "
+                                        "first photo's; the part goes there"
+                                    )
+                                    place_point[:2] = new
+                                elif new is not None:
+                                    print("  from above it is more than 12 mm from the first photo's: not believed")
                         try:
                             both = floors[choice] is not None and plates[where] is not None
                             rise = plates[where] - floors[choice] if both else None
                             status = pick_and_place(
-                                cell, cal, args, points[choice], place_point, quat, seats[where], rise
+                                cell,
+                                cal,
+                                args,
+                                points[choice],
+                                place_point,
+                                quat,
+                                seats[where],
+                                rise,
+                                labels[where].startswith(" (peg"),
                             )
                         except (CellError, RuntimeError, ValueError) as e:
                             status = f"not done: {e}"
