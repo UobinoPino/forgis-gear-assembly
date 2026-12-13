@@ -40,7 +40,33 @@ def gear_policy(cell, args, table_tcp_z: float):
         ends in a protective stop."""
 
         def _run_force_touchdown(self, target_pose, z_start, z_floor, baseline):
-            result = super()._run_force_touchdown(target_pose, z_start, z_floor, baseline)
+            result = None
+            if getattr(args, "quick_descent", False):
+                # the descent's first part quicker, the wrench still watched, to --quick-margin above where the
+                # first contact is due: the table for a pick (the fingers go through the bore to it), the place's
+                # top for a place; then the rest at --touch-speed as before
+                pick = list(target_pose[:3]) != self.unload_at
+                due = table_tcp_z if pick else float(target_pose[2])
+                quick_end = max(due + args.quick_margin, z_floor + 0.002)
+                here = float(self.cell.state()["tcp_pose"][2])
+                if here > quick_end + 0.002:
+                    slow, t0 = self.cfg.speed_touchdown_m_s, time.monotonic()
+                    self.cfg.speed_touchdown_m_s = args.quick_speed
+                    try:
+                        first = self._guarded_touchdown_continuous(target_pose, quick_end, baseline)
+                    finally:
+                        self.cfg.speed_touchdown_m_s = slow
+                    print(
+                        f"      Quick descent: Z {here * 1000:.1f} -> {quick_end * 1000:.1f} mm at "
+                        f"{args.quick_speed * 1000:.0f} mm/s in {time.monotonic() - t0:.1f} s"
+                        + (f": CONTACT already, at {first['z_contact'] * 1000:.1f} mm" if first["contact"] else "")
+                    )
+                    if first["contact"]:
+                        result = first
+                    else:
+                        z_start = quick_end
+            if result is None:
+                result = super()._run_force_touchdown(target_pose, z_start, z_floor, baseline)
             mode = self.cell.state().get("mode")
             if mode != "ready":
                 raise RuntimeError(f"the robot is {mode!r} after the contact")

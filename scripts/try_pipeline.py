@@ -159,6 +159,15 @@ def options(argv=None):
     p.add_argument("--ring-press-max", type=float, default=15.0, help="ring: ... up to this if a side stays high, N")
     p.add_argument("--ring-kit", type=int, choices=(130, 140, 150, 160), help="ring: its kit, instead of the photo's")
     p.add_argument(
+        "--quick-descent",
+        action="store_true",
+        help="pick and place: the force-watched descents quicker (--quick-speed) down to --quick-margin above the "
+        "first contact due (the table for a pick, the place's top for a place), then --touch-speed",
+    )
+    p.add_argument("--quick-speed", type=float, default=0.015, help="--quick-descent: its speed, m/s")
+    p.add_argument("--quick-margin", type=float, default=0.008, help="--quick-descent: it ends this far above, m")
+    p.add_argument("--no-times", action="store_true", help="no time (s from the start) in front of each line")
+    p.add_argument(
         "--no-finger-offset",
         action="store_true",
         help="pick and place: the camera's places as they are, without calibration/tool/finger_offset.json",
@@ -198,8 +207,31 @@ def options(argv=None):
     return p, args
 
 
+class Timed:
+    """stdout with the time since the start (s) in front of each line: where a run spends its time."""
+
+    def __init__(self, out):
+        self.out, self.t0, self.fresh = out, time.monotonic(), True
+
+    def write(self, text: str) -> int:
+        for piece in text.splitlines(keepends=True):
+            if self.fresh:
+                self.out.write(f"{time.monotonic() - self.t0:7.2f} ")
+            self.out.write(piece)
+            self.fresh = piece.endswith("\n")
+        return len(text)
+
+    def flush(self) -> None:
+        self.out.flush()
+
+    def __getattr__(self, name):
+        return getattr(self.out, name)
+
+
 def main(argv=None) -> int:
     p, args = options(argv)
+    if not args.no_times and not isinstance(sys.stdout, Timed):
+        sys.stdout = Timed(sys.stdout)
     if args.auto is not None:
         if args.sam3 or args.raw or args.json:
             p.error("--auto works on --yolo's parts (the orthophoto): not with --sam3, --raw or --json")
