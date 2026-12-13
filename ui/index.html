@@ -87,7 +87,7 @@
   <button class="tab" data-tab="tabFlow">How it works</button>
   <span class="spacer"></span>
   <span id="status" class="mode"></span>
-  <button class="act" id="start" disabled>Start</button>
+  <button class="act" id="start">Start</button>
   <button class="act" id="pause" disabled>Pause</button>
   <button class="act" id="stop">Stop</button>
 </header>
@@ -383,8 +383,8 @@ function reset() {
 }
 
 function setButtons() {
-  $("start").disabled = running ? !paused : !plate;     // after Pause, Start continues the task
-  $("pause").disabled = !running || paused;
+  $("start").disabled = running && !paused;            // ready when nothing runs (also after Stop), or to continue after Pause
+  $("pause").disabled = !running || paused;            // once Start has started the system
   $("live").disabled = running;
 }
 
@@ -452,7 +452,13 @@ $("start").onclick = async () => {
     if (await publish("resume")) { paused = false; setButtons(); }
     return;
   }
-  if (!await publish("start", { frame_id: frameId, plate })) return;
+  if (!plate) {                                            // Start needs the plate's position
+    $("status").textContent = "click the assembly plate in the image first";
+    $("camCaption").style.color = "var(--orange)";
+    setTimeout(() => $("camCaption").style.color = "", 1500);
+    return;
+  }
+  if (!await publish("start", { frame_id: frameId, plate, frame_size: [img.naturalWidth, img.naturalHeight] })) return;
   reset();
   running = true;
   startTime = performance.now();
@@ -462,8 +468,8 @@ $("start").onclick = async () => {
 $("pause").onclick = async () => {                         // stops the arm; the task waits for Start
   paused = true;
   setButtons();
-  await publish("pause");
-  $("status").textContent += " · press Start to continue";
+  if (await publish("pause")) $("status").textContent += " · press Start to continue";
+  else { paused = false; setButtons(); }                  // not sent: nothing was paused
 };
 $("stop").onclick = () => { publish("stop"); reset(); goLive(); };   // stops the arm; the task exits; selection cleared, camera live again
 

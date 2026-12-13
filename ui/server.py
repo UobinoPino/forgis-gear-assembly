@@ -140,7 +140,7 @@ class Handler(SimpleHTTPRequestHandler):
                 fid = next_id
                 next_id += 1
                 frames[fid] = {"size": [image.shape[1], image.shape[0]], "tcp_pose": pose, "source": source}
-                frames.pop(fid - 50, None)
+                frames.pop(fid - 500, None)
             self.send_response(200)
             self.send_header("Content-Type", "image/jpeg")
             self.send_header("Content-Length", str(len(jpeg)))
@@ -192,10 +192,12 @@ class Handler(SimpleHTTPRequestHandler):
             return self.send_json({"error": "unknown command"}, 400)
         message = {"command": command, "time": time.time()}
         if command == "start":
-            frame = frames.get(body.get("frame_id"))
             plate = body.get("plate")
-            if frame is None or not plate:
-                return self.send_json({"error": "select a plate in a current frame first"}, 400)
+            if not plate:
+                return self.send_json({"error": "select the plate in the image first"}, 400)
+            # a frame from before a restart of the server is not known any more: its pose is then unknown (None)
+            frame = frames.get(body.get("frame_id")) or {"source": "frame not known to the server", "tcp_pose": None,
+                                                         "size": body.get("frame_size")}
             message.update(camera=CAMERA, source=frame["source"], frame_size=frame["size"],
                            tcp_pose=frame["tcp_pose"], plate={"u": round(plate["u"], 1), "v": round(plate["v"], 1)})
         publish(message)  # first, so the task knows why its move is about to end

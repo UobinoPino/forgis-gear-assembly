@@ -8,6 +8,8 @@ Start, Pause or Stop; the robot task reports its progress, force and torque back
 | `server.py` | the local server: serves the page, camera frames, and passes commands and signals on |
 | `index.html` | the page: tab **Operation** (camera, digital twin, steps, force chart, runs) and tab **How it works** |
 | `hmi_task.py` | for the robot task: wait for Start, pause and continue, exit on Stop, send signals |
+| `test.py` | `python test.py`: a simulated assembly. It waits for Start on the page http://127.0.0.1:8000/, then assembles 4 planets, the sun and the ring gear, sending every signal, and follows Pause and Stop. The simulated task never moves the robot; with `server.py` running, Pause and Stop still send a stop to the real arm, as always |
+| `checks.py` | `python checks.py`: automatic checks of the server and `hmi_task.py` with a fake robot (port 8002), about 20 s |
 | `image.png` | the original mock-up |
 
 ## How to run it
@@ -30,11 +32,12 @@ change it to `0.0.0.0` on the last line of `server.py`.
 
 1. The camera panel shows the live image. **Click the assembly plate**: the frame freezes and an orange marker
    shows the selected point. Click again to move it; **New frame** clears it and goes live again.
-2. **Start** sends `start` with the selected point. Start is enabled once a point is selected.
+2. **Start** sends `start` with the selected point (without a selected point it asks you to click the plate first).
+   Pause becomes available once the system has started.
 3. **Pause** stops the arm at once; the task stays in its pipeline and waits. **Start** after a pause continues
    the task (the interrupted move is made again to the same target).
-4. **Stop** stops the arm at once and the task exits. The steps are cleared, the selected point is removed and
-   the camera goes live again.
+4. **Stop** stops the arm at once and the task exits. The steps are cleared, the selected point is removed,
+   the camera goes live again and Start is ready for the next run.
 
 The steps, digital twin, force chart and Today's run change only when the robot task sends signals.
 
@@ -45,7 +48,7 @@ The page sends commands to the server (`POST /command`); the server passes them 
 
 | Command | Sent when | Values |
 |---|---|---|
-| `start` | Start pressed (no pause) | `plate`: `{"u", "v"}` the selected point in pixels of the full-size frame; `frame_size`: `[width, height]`; `tcp_pose`: the robot's tool pose `[x, y, z, qx, qy, qz, qw]` (metres, unit quaternion, robot base frame) when that frame was taken; `camera`; `source` (the camera, or the saved frame used); `time` |
+| `start` | Start pressed (no pause) | `plate`: `{"u", "v"}` the selected point in pixels of the full-size frame; `frame_size`: `[width, height]`; `tcp_pose`: the robot's tool pose `[x, y, z, qx, qy, qz, qw]` (metres, unit quaternion, robot base frame) when that frame was taken, or `null` if the frame is from before a restart of the server; `camera`; `source` (the camera, or the saved frame used); `time` |
 | `pause` | Pause pressed | `time`. The server also stops the arm (`cell.stop()`) |
 | `resume` | Start pressed after Pause | `time` |
 | `stop` | Stop pressed | `time`. The server also stops the arm (`cell.stop()`) |
