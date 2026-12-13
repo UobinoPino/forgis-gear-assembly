@@ -74,7 +74,7 @@ def main() -> None:
     rows = []
     for f, img, t, v in moving:
         p0 = pose_at(t)
-        view, seen = loc.look(img, p0.tolist(), width)
+        _, seen = loc.look(img, p0.tolist(), width)
         seen = [s for s in seen if s.whole and not math.isnan(s.x)]
         if not seen:
             continue
