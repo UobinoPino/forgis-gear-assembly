@@ -11,6 +11,8 @@ python scripts/try_pipeline.py --auto --go --fast           # the whole assembly
 python scripts/try_pipeline.py --auto green --auto-time 0   # only the green kit, without a time limit
 python scripts/try_pipeline.py --demo                       # the demonstration: yellow, then green, 10 minutes
 python scripts/try_pipeline.py --demo --sun-policy models/sun_policy.pt   # the sun by the learned policy
+python scripts/try_pipeline.py --yolo --ring-method tilt --tilt-manual    # the ring tilted, its moves typed (ring-tilt)
+python scripts/try_pipeline.py --yolo --ring-method tilt                  # ... the same moves on their own
 
 --sam3 needs torch, transformers and pillow, and the model facebook/sam3 from Hugging Face (see localization.py);
 about 40 s on a CPU, the arm staying still meanwhile. --yolo needs ultralytics (pip install ultralytics) and the
@@ -43,7 +45,9 @@ released.
 
 The ring: a part the detector calls a ring is taken by its wall (one finger inside, one outside), lifted, and, if a
 carrier's centre is given as its place, put over that carrier's planets (ring_place below; the search for the fit
-and its simulations are in ring_search.py). --ring-trace prints every touch of that search.
+and its simulations are in ring_search.py). --ring-trace prints every touch of that search. --ring-method tilt (branch
+ring-tilt, an experiment): taken at half its height, tilted, its low side into one planet's teeth, then levelled
+about it until the others take it too (assembly/ring_tilt.py; --tilt-manual: those moves typed one at a time).
 """
 
 import argparse
@@ -217,6 +221,52 @@ def options(argv=None):
         "taken and of the carrier's centre before a sun is put on it (gears)",
     )
     p.add_argument("--ring-lift", type=float, default=0.08, help="ring: how high it is lifted, m")
+    p.add_argument(
+        "--ring-method",
+        choices=("search", "tilt"),
+        default="search",
+        help="ring: put over the planets by the touch search (ring_search.py), or tilted (assembly/ring_tilt.py: its "
+        "low side into one planet's teeth, then levelled about it until the others take it too)",
+    )
+    p.add_argument(
+        "--ring-grip",
+        type=float,
+        help="ring: the fingertips this far above its bottom when they close on it, m (0.0015; 0.008, half its "
+        "height, with --ring-method tilt)",
+    )
+    t = p.add_argument_group("the ring, tilted (--ring-method tilt)")
+    t.add_argument("--tilt-angle", type=float, default=8.0, help="the ring tilted this much over planet A, deg")
+    t.add_argument(
+        "--tilt-first", choices=("near", "far"), default="near", help="planet A: next to the fingers or across"
+    )
+    t.add_argument(
+        "--tilt-side", choices=("+", "-"), default="+", help="... the one counterclockwise (+) of them or not"
+    )
+    t.add_argument(
+        "--tilt-meet", type=float, default=5.0, help="... so deep in A's teeth that B, D meet theirs at this, deg"
+    )
+    t.add_argument("--tilt-out", type=float, default=0.5, help="the ring first this far out of mesh with A, mm")
+    t.add_argument("--tilt-rock", type=float, default=0.0, help="rocked this much all along (+: B's side low), deg")
+    t.add_argument("--tilt-retries", type=int, default=4, help="stopped on A's top: tried again so often")
+    t.add_argument("--tilt-step", type=float, default=0.5, help="levelled this much at a time, deg")
+    t.add_argument("--tilt-bd", type=float, default=1.0, help="B and D this far below their tops: they hold it, mm")
+    t.add_argument(
+        "--tilt-rock-test", type=float, default=2.0, help="stopped by B, D: each tried alone, rocked this, deg"
+    )
+    t.add_argument("--tilt-scan", type=float, default=0.5, help="... the ring moved this at a time, mm ...")
+    t.add_argument(
+        "--tilt-scan-by", choices=("along", "out"), default="along", help="... along A's tangent or in/out of A"
+    )
+    t.add_argument("--tilt-grid", type=float, default=0.35, help="else the places tried this far apart, mm")
+    t.add_argument("--tilt-wide", type=float, default=2.5, help="... out to this far, mm (half both once C stops it)")
+    t.add_argument("--tilt-touch", type=float, default=2.5, help="every move near the planets stops at this, N")
+    t.add_argument("--tilt-seat", type=float, default=5.0, help="level, pressed down with this, N ...")
+    t.add_argument("--tilt-push", type=float, default=8.0, help="... and never more than this, N")
+    t.add_argument("--tilt-in", type=float, default=6.0, help="the fingers open once it is this far down, level, mm")
+    t.add_argument("--tilt-speed", type=float, default=0.004, help="the moves watched by force, m/s")
+    t.add_argument("--tilt-budget", type=int, default=200, help="at most so many moves, then out and back")
+    t.add_argument("--tilt-no-ref", action="store_true", help="A's top not felt first: the photo's heights")
+    t.add_argument("--tilt-manual", action="store_true", help="the moves typed (after A's top is felt): try it by hand")
     p.add_argument("--grasp-mode", choices=("force", "stepped"), default="force", help="as gear_pick_place.py")
     p.add_argument("--step-confirm", action="store_true", help='pick and place: type "go" before every step')
     p.add_argument("--plan-only", action="store_true", help="pick and place: print the plan, move nothing")
@@ -245,6 +295,10 @@ def options(argv=None):
     ):
         if getattr(args, name) is None:
             setattr(args, name, fast if args.fast else slow)
+    if args.ring_grip is None:
+        args.ring_grip = 0.008 if args.ring_method == "tilt" else 0.0015
+    if args.ring_method == "tilt" and not 0.0 < args.tilt_meet < args.tilt_angle - 1.0:
+        p.error(f"--tilt-meet must be between 0 and --tilt-angle less 1 deg ({args.tilt_angle - 1.0:.1f})")
     args.until = None  # (time.monotonic) when an automatic run's time is over
     from assembly import vision
 

@@ -20,9 +20,11 @@ def ring_pick(cell, cal, args, ring: dict, centre, others, quat, start, place=No
     """A ring taken by its wall and lifted: one finger inside, one outside, as a hand takes a cup by its rim.
     The wrist is not turned: the fingers open along one of the tool's axes (--finger-axis), so the wall is taken
     where it crosses that axis, on the side with more room around it. Open fingers down to the table by force
-    (or to its known height), 1.5 mm up, closed on the wall, lifted, checked; then put back down where it was.
+    (or to its known height), --ring-grip up (1.5 mm; half the ring's height, 8 mm, for --ring-method tilt), closed
+    on the wall, lifted, checked; then put back down where it was.
     ring: {"od", "id", "kit"} in m; centre: its axis and top, base frame; others: [(x, y, diameter)] of the other
     parts; place: a carrier's centre (see ring_place): the lifted ring is put on it instead of back down."""
+    grip = args.ring_grip  # the fingertips this far above the ring's bottom when they close on it, m
     axis = quat_to_matrix(quat)[:, 0 if args.finger_axis == "x" else 1][:2]
     axis = axis / np.linalg.norm(axis)
     wall = (ring["od"] - ring["id"]) / 2
@@ -54,7 +56,7 @@ def ring_pick(cell, cal, args, ring: dict, centre, others, quat, start, place=No
         f"  1. fingers open to {open_width * 1000:.0f} mm ({(open_width - CLOSED_WIDTH) * 1000:.0f} mm between them)\n"
         f"  2. the tool (TCP) above the wall: {[round(float(v), 4) for v in above[:3]]} m\n"
         f"  3. down by force to the table: about z {down[2]:.4f} m, never below {down[2] - 0.003:.4f}\n"
-        f"  4. 1.5 mm up, fingers closed on the wall with {args.ring_force:.0f} N\n"
+        f"  4. {grip * 1000:.1f} mm up, fingers closed on the wall with {args.ring_force:.0f} N\n"
         f"  5. lifted {args.ring_lift * 100:.0f} cm, the grip checked; then "
         + ("carried onto the carrier" if place else "put back down")
     )
@@ -96,13 +98,13 @@ def ring_pick(cell, cal, args, ring: dict, centre, others, quat, start, place=No
             "table): nothing taken. A new photo, or a wider --ring-clearance"
         )
     if touch["contact"]:
-        policy._safe_backoff_z(0.0015, baseline, "Ring backoff")
+        policy._safe_backoff_z(grip, baseline, "Ring backoff")
     else:
         # open, this gripper's fingertips are higher than closed (they swing on their links), so the table may
         # not be felt down to the limit. The fingers are across the wall all the same: taken at the table's known
-        # height, 1.5 mm up, where the tips coming down as they close do not press on the table
+        # height, --ring-grip up, where the tips coming down as they close do not press on the table
         print("      Table not felt (open fingertips are higher): closing at its known height")
-        move([*down[:2], down[2] + 0.0015, *down[3:]], speed=0.01)
+        move([*down[:2], down[2] + grip, *down[3:]], speed=0.01)
     got = cell.gripper_move(0.0, args.ring_force)
     time.sleep(0.3)
     width = float(cell.gripper_state().get("width", got.get("width", 0.0)))
@@ -141,7 +143,10 @@ def ring_pick(cell, cal, args, ring: dict, centre, others, quat, start, place=No
     if place:
         rise = place["plate"] - bottom
         try:
-            status = ring_place(cell, cal, args, policy, ring, grasp, sign * axis, quat, width, open_width, rise, place)
+            placing = ring_place
+            if getattr(args, "ring_method", "search") == "tilt":
+                from assembly.ring_tilt import ring_tilt_place as placing
+            status = placing(cell, cal, args, policy, ring, grasp, sign * axis, quat, width, open_width, rise, place)
         except (CellError, RuntimeError) as e:
             still_held = float(cell.gripper_state().get("width", 0.0)) >= CLOSED_WIDTH + 0.004
             if cell.state().get("mode") != "ready" or not still_held:
@@ -192,7 +197,7 @@ def ring_place(cell, cal, args, policy, ring, grasp, direction, quat, width, ope
     across = np.array([-along[1], along[0]])  # t
     # the ring as it was taken: the middle of its bottom, and the tool from there
     tip = cal.tip_in_base(grasp)
-    origin = np.array([*(tip[:2] - r_mid * np.asarray(direction[:2], float)), tip[2] - 0.0015])
+    origin = np.array([*(tip[:2] - r_mid * np.asarray(direction[:2], float)), tip[2] - args.ring_grip])
     arm = np.asarray(grasp[:3], float) - origin
     tops = origin[2] + rise + gear.depth / 1000  # the ring's bottom on the planets' teeth: expected here
     travel = max(grasp[2] + args.ring_lift, grasp[2] + rise + 0.05)

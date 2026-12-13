@@ -350,6 +350,34 @@ python scripts/bench_scene.py data/world/bench_1/parts.json --kit red   # invent
   peg spacing): black 140, red 130, green 130, yellow 150. A ring's or carrier's kit comes from its size
   (10 mm from kit to kit), a gear's from its colour, or from the rings and carriers of its colour on the bench.
 
+## 10. The ring, tilted (branch `ring-tilt`, an experiment)
+
+Another way to put the ring over the four planets (`scripts/assembly/ring_tilt.py`), instead of the touch search of
+`ring_search.py`: the ring taken at half its height, held tilted over one planet (A) and lowered there into A's
+teeth; then levelled about that side (A keeps it) until the two planets beside A (B and D) take it too, then about
+the line through B and D until the fourth (C) does; then pressed down level onto the plate. With A, B and D in
+their teeth the ring is centred, and C is then in step by itself.
+
+```bash
+python scripts/try_pipeline.py --yolo --ring-method tilt --tilt-manual   # the moves typed one at a time: try it first
+python scripts/try_pipeline.py --yolo --ring-method tilt                 # the same on its own
+python -m pytest tests/test_ring_tilt.py                                 # its geometry, and whole runs on a model
+```
+
+- Every move near the planets is watched by force (the three components) and stops at `--tilt-touch` (2.5 N);
+  nothing presses harder than `--tilt-push` (8 N). The fingers open only once the ring is level and `--tilt-in`
+  (6 mm) down. Every move is printed and saved in `data/try/ring_tilt_<time>.json`.
+- First A's top is felt (the ring's wall on it): every height is from there. The ring goes so deep into A that B and
+  D meet their tops only when it is levelled to `--tilt-meet` (5 deg): tilted, its footprint is shorter along A's
+  line by R (1 - cos tilt), which moves B's and D's teeth sideways in theirs (0.6 mm at 8 deg on the 140 ring).
+- When B or D stops it: each one tried alone, the ring rocked so that it is the lower (`--tilt-rock-test`), moved
+  along A's tangent until it takes the ring; the place both take follows from the two. Else a net of places.
+- `--tilt-manual`: `t -0.5` tilt, `y 0.3` turn about the pivot, `r 1` rock, `d 1` down, `e -0.3` in/out of A,
+  `s 1.6` turn about the ring's axis, `f 3` force limit, `auto`, `seat`, `open`, `p`, `q` (out and put back).
+- The model in the tests is geometric (teeth in step within 0.35 mm, the carrier off by up to 1.5 mm from the
+  photo), not a physics engine: it checks that the moves are right and that the steps follow each other, not that
+  the real teeth behave like it.
+
 ## Layout
 
 ```
