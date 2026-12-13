@@ -131,9 +131,8 @@ def cut_sides(view: View, box, x: float, y: float, radius: float, mb: float, mt:
             edge = box[3] if dy < 0 else box[1]
             vs = np.arange(round(edge) - reach, round(edge) + reach)
             us = np.arange(round(float(pu)) - span, round(float(pu)) + span + 1)
-        if us.min() < 0 or vs.min() < 0 or us.max() >= w or vs.max() >= h:
-            cut.add(side)
-        elif not view.valid[np.ix_(vs, us)].all():
+        outside = us.min() < 0 or vs.min() < 0 or us.max() >= w or vs.max() >= h
+        if outside or not view.valid[np.ix_(vs, us)].all():
             cut.add(side)
     return cut
 
@@ -173,6 +172,7 @@ class WorldPart:
     base: float = 0.0  # mm above the table: 0, or a carrier's plate
     spread: float = math.nan  # mm: how far the views' positions are from the merged one (weighted rms)
     seen: list = field(default_factory=list, repr=False)
+    mask: bool = False  # for training labels (place_by_pixels): never seen whole nor placeable: left out, greyed
 
 
 class Locator:
@@ -456,6 +456,87 @@ def on_carrier(cls: str, x: float, y: float, cx: float, cy: float, carrier_d_mm:
     kit = nearest_kit("carrier", carrier_d_mm)[0] if not math.isnan(carrier_d_mm) else None
     peg_r = [kit.peg_r] if kit else [k.peg_r for k in KITS.values()]
     return r < tol or min(abs(r - pr) for pr in peg_r) < tol
+
+
+def place_by_pixels(parts: list[WorldPart], tolerance_px: float = 8.0) -> list[str]:
+    """For training labels: a red, green or yellow part's place from its own colour's pixels instead of its boxes,
+    where the boxes are known to mislead (2026-12-13):
+    - a loose gear: the detector's yellow boxes stop ~4 mm short of the gear on the robot's side (their centre 1.5 mm
+      off; green and red 0.1-0.6 mm), the robot measured it too (scripts/finger_offset.py);
+    - a ring or carrier never seen whole (cut by the picture's edge): its boxes stretched ~30 px on the far side by
+      labels made from the old merge (an edge ring placed 3.5 cm off).
+    A part never seen whole that its colour cannot place (black: its shadow is dark too) gets mask=True: its labels
+    left out, its place greyed in the training images. Each sighting's colour box (colour_box) is solved as a cut box
+    (solve_cut_box: its sides not cut and the kit's diameter) and kept if its uncut sides span what the kit's
+    silhouette would there (a part seen whole: only blobs not cut either); the part goes to their median if they agree
+    (within 3 mm) and it moves less than 4 mm (whole: yellow gears moved 1.6-3.7 on layout C, others 0.5-2) or 45 mm
+    (never whole). Planets, suns and whole rings and carriers are left as they are (a same-coloured
+    neighbour joins the blob; whole rings and carriers have _one's own colour check). Returns what it did, line by line."""
+    said = []
+    for p in parts:
+        whole = any(s.whole for s in p.seen)
+        if p.cls == "peg" or p.kit_size not in KITS:
+            continue
+        if p.cls in ("ring", "carrier") and whole:
+            continue
+        if p.cls == "gear" and p.role != "loose":
+            continue
+        where = f"{p.cls} {p.colour} at ({p.x:.4f}, {p.y:.4f})"
+        if p.colour not in ("red", "green", "yellow"):
+            if not whole:
+                p.mask = True
+                p.note = (p.note + "; " if p.note else "") + "never seen whole, no colour to place it by: masked"
+                said.append(f"{where}: never seen whole, {p.colour}: masked")
+            continue
+        kit = KITS[p.kit_size]
+        r = kit.diameter(p.cls) / 2000
+        top = {"gear": GEAR_THICKNESS, "ring": RING_H, "carrier": kit.plate_top}[p.cls]
+        zb, zt = p.base / 1000, (p.base + top) / 1000
+        xs, ys = [], []
+        for s in p.seen:
+            if s.view is None:
+                continue
+            cb = colour_box(s.view, s.box, p.colour, margin=15)
+            if cb is None:
+                continue
+            x0, y0, _, _ = solve_box(s.view, cb, zb, zt)
+            x, y, cut = solve_cut_box(s.view, cb, zb, zt, r, x0, y0)
+            pb = silhouette_box(s.view, x, y, r, zb, zt)
+            u_ok = bool({"u0", "u1"} & cut) or abs((cb[2] - cb[0]) - (pb[2] - pb[0])) < tolerance_px
+            v_ok = bool({"v0", "v1"} & cut) or abs((cb[3] - cb[1]) - (pb[3] - pb[1])) < tolerance_px
+            if whole and cut:  # a part seen whole: only its colour's blobs seen whole too
+                continue
+            if len(cut) < 3 and u_ok and v_ok:
+                xs.append(x)
+                ys.append(y)
+        if len(xs) < 2:
+            if not whole:
+                p.mask = True
+                p.note = (p.note + "; " if p.note else "") + "never seen whole, not placed by its colour: masked"
+                said.append(f"{where}: never seen whole, its colour placed it in {len(xs)} views: masked")
+            continue
+        x, y = float(np.median(xs)), float(np.median(ys))
+        agree = float(np.median(np.hypot(np.array(xs) - x, np.array(ys) - y))) * 1000
+        shift = math.hypot(x - p.x, y - p.y) * 1000
+        if agree > 3.0 or shift > (4.0 if whole else 45.0):
+            if not whole:
+                p.mask = True
+            said.append(f"{where}: its colour says {shift:.1f} mm off (views within {agree:.1f} mm): "
+                        + ("masked" if not whole else "left as it is"))
+            continue
+        said.append(f"{where}: placed by its {p.colour} pixels, {len(xs)} views, moved {shift:.1f} mm "
+                    f"(dx {(x - p.x) * 1000:+.1f}, dy {(y - p.y) * 1000:+.1f})")
+        p.note = (p.note + "; " if p.note else "") + f"placed by its {p.colour} pixels ({shift:.1f} mm from its boxes')"
+        p.x, p.y = x, y
+    return said
+
+
+def mask_region(view: View, x: float, y: float, r: float, z_bottom: float, z_top: float, margin: float = 0.025):
+    """The orthophoto's box (u0, v0, u1, v1 px, clipped) to grey for a masked part: its silhouette widened by margin
+    (m), which covers it even placed a few centimetres off."""
+    h, w = view.valid.shape
+    u0, v0, u1, v1 = silhouette_box(view, x, y, r + margin, z_bottom, z_top)
+    return max(int(u0), 0), max(int(v0), 0), min(math.ceil(u1), w), min(math.ceil(v1), h)
 
 
 def sees(view: View, x: float, y: float) -> bool:

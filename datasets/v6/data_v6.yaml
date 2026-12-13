@@ -1,0 +1,14 @@
+# recipe v6: gears_ortho_v5 fine-tuned 30 epochs, --scale 0.2, on the relabelled real-based images (layouts A, B and
+# now D, with the old exposure's bench_1 and bench_2_low; scripts/locate_world.py --pixels) and the synthetic ones.
+# val: layout C relabelled the same way (held out). Layout E (the runs' height, 2026-12-13) is the second check:
+#   yolo val model=... data=datasets/real_ortho_e/data.yaml imgsz=1216
+train:
+  - ../real_paste_v4/images/train
+  - ../real_paste_v3/images/train
+  - ../gears_ortho_v2/images/train
+val: ../real_ortho_v4_val/images/val
+names:
+  0: carrier
+  1: ring
+  2: gear
+  3: peg
