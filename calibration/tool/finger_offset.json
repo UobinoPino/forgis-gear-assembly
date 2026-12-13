@@ -1,8 +1,8 @@
 {
  "note": "Where to send the fingers for a gear the camera puts at (x, y): (x, y) + correction (by_colour, else correction_mm). Measured with scripts/finger_offset.py on 2026-12-13 (cell UR12e_1, cam2 refined.json, gears_ortho_v5): a loose gear seen from straight above, taken at the camera's place and put back, seen again; it moved by -correction as the opening fingers centred it. Fingers turned 0 and 90 degrees split it: the fingers' own part about (-0.5..-0.7, +0.6..+1.1) mm for every gear; the camera's +1.7 (black, red), +2.3 (green), +3.9 (yellow) mm in y: the camera puts yellow gears ~2 mm farther from the robot than the others. Valid with the fingers opening along fingers_yaw_deg (the runs' tool turn); not applied beyond max_turn_deg from it.",
  "correction_mm": [
-  0.63,
-  -2.75
+  0.55,
+  -2.67
  ],
  "fingers_yaw_deg": 1.57,
  "max_turn_deg": 20.0,
@@ -80,25 +80,25 @@
   },
   "black": {
    "correction_mm": [
-    0.94,
-    -2.26
+    0.95,
+    -2.22
    ],
    "spread_mm": [
-    0.18,
-    0.02
+    0.15,
+    0.07
    ],
-   "n": 2
+   "n": 3
   },
   "red": {
    "correction_mm": [
-    0.34,
-    -2.98
+    0.14,
+    -2.75
    ],
    "spread_mm": [
-    0.0,
-    0.0
+    0.31,
+    0.23
    ],
-   "n": 1
+   "n": 3
   }
  },
  "split_0_90": {
@@ -132,5 +132,6 @@
     0.85
    ]
   }
- }
+ },
+ "left_out": "2026-12-13, black gears at (-0.189, 0.620) and (-0.190, 0.510): the fingers met their support 16 mm above the table (lying on another part, not on the table): not used"
 }
