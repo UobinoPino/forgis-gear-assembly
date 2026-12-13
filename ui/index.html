@@ -53,6 +53,16 @@
   .cert h2 { font-size: 15px; margin-bottom: 12px; }
   .cert p { margin: 0 0 6px; }
 
+  .guide { display: flex; align-items: center; gap: 14px; padding: 12px 18px; font-size: 15px;
+           background: #3a2a1c; border: 1px solid var(--orange); border-left: 6px solid var(--orange); }
+  .guide b { color: var(--orange); }
+  .guide .n { display: inline-flex; width: 22px; height: 22px; border-radius: 50%; background: var(--orange);
+              color: #222; font-weight: 700; justify-content: center; align-items: center; font-size: 13px; }
+  .guide .n.done { background: var(--green); }
+  .guide .pulse { width: 10px; height: 10px; border-radius: 50%; background: var(--orange); animation: pulse 1.2s infinite; }
+  .guide.paused { background: #2e2a24; border-color: #8a6a4a; }
+  @keyframes pulse { 50% { opacity: .2; } }
+  .guide[hidden] { display: none; }
   main[hidden] { display: none; }
   .tab { background: transparent; color: var(--muted); border: none; border-bottom: 2px solid transparent;
          font: inherit; font-size: 14px; padding: 6px 4px; margin-left: 14px; cursor: pointer; }
@@ -112,6 +122,7 @@
 </header>
 
 <main id="tabRun">
+  <div class="guide" id="guide"></div>
   <div class="row1">
     <section class="panel">
       <h2><span id="camTitle">Camera</span> <button class="small" id="live">New frame</button></h2>
@@ -536,6 +547,25 @@ function setButtons() {
   $("start").disabled = running && !paused;            // ready when nothing runs (also after Stop), or to continue after Pause
   $("pause").disabled = !running || paused;            // once Start has started the system
   $("live").disabled = running;
+  showGuide();
+}
+
+// what the operator has to do now: shown until the run starts, and while it is paused
+function showGuide() {
+  const g = $("guide");
+  g.hidden = running && !paused;
+  g.classList.toggle("paused", paused);
+  if (paused) {
+    g.innerHTML = `<span class="pulse"></span><span><b>Paused</b>: the arm is stopped. Press <b>Start</b> to continue, or <b>Stop</b> to end the run.</span>`;
+  } else if (!plate) {
+    g.innerHTML = `<span class="pulse"></span><span><b>Waiting for you</b>:</span>
+      <span class="n">1</span><span>click the <b>assembly plate</b> in the camera image</span>
+      <span class="n">2</span><span>then press <b>Start</b></span>`;
+  } else {
+    g.innerHTML = `<span class="pulse"></span><span><b>Waiting for you</b>:</span>
+      <span class="n done">✓</span><span>assembly plate selected</span>
+      <span class="n">2</span><span>press <b>Start</b> to begin the assembly</span>`;
+  }
 }
 
 // ---------- camera frame and plate selection ----------
@@ -638,6 +668,7 @@ new EventSource("/events").onmessage = e => {
 
 renderParts();
 drawChart();
+setButtons();
 loadFrame();
 </script>
 </body>
