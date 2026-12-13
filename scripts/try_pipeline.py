@@ -65,7 +65,9 @@ from forgis_team import DATA, ROOT, CellConfig
 from forgis_team.calibration import Calibration, observe_pose, straight_down
 
 
-def main(argv=None) -> int:
+def options(argv=None):
+    """The parser and the parsed options, the speeds filled in (--fast or not): main's, and other scripts' that
+    run the same pick and place (scripts/finger_offset.py)."""
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument(
         "--auto",
@@ -188,6 +190,11 @@ def main(argv=None) -> int:
         if getattr(args, name) is None:
             setattr(args, name, fast if args.fast else slow)
     args.until = None  # (time.monotonic) when an automatic run's time is over
+    return p, args
+
+
+def main(argv=None) -> int:
+    p, args = options(argv)
     if args.auto is not None:
         if args.sam3 or args.raw or args.json:
             p.error("--auto works on --yolo's parts (the orthophoto): not with --sam3, --raw or --json")
