@@ -199,6 +199,12 @@ def options(argv=None):
     p.add_argument("--quick-margin", type=float, default=0.008, help="--quick-descent: it ends this far above, m")
     p.add_argument("--no-times", action="store_true", help="no time (s from the start) in front of each line")
     p.add_argument(
+        "--plan-once",
+        action="store_true",
+        help="--auto: after a step that worked, the next one from the same photo, without going back to where the "
+        "arm started for a new one (back and a new photo only after a step that failed, and at the end)",
+    )
+    p.add_argument(
         "--photo-by-stamp",
         action="store_true",
         help="a photo is the first frame stamped --photo-settle s after the arm was seen still, instead of waiting "
@@ -580,6 +586,17 @@ def main(argv=None) -> int:
                             cell.gripper_move(min(cell.gripper_state().get("width", 0.03) + 0.015, 0.06), 40.0)
                     elif holding and ask("  Close the fingers to let the part go here? yes: ").strip().lower() == "yes":
                         cell.gripper_move(0.0, 15.0)
+                    if args.plan_once and auto.AUTO is not None and status == "success" and not ring:
+                        # --plan-once: no way back and no new photo after a step that worked: the first photo's
+                        # parts go on, less the gear just taken and the peg it went on; the next step from what is
+                        # left (each gear and its place are still seen from above before it is taken and put)
+                        points.pop(choice, None)
+                        if where not in centres:
+                            points.pop(where, None)
+                        print("  --plan-once: the next step from the same photo, no way back to where the arm started")
+                        if auto.AUTO.look(objects, points) == "act":
+                            continue
+                        # nothing more from that photo (or the end): back and a new photo, as without --plan-once
                     ask("  Enter to go back to where the arm started: ")
                     try:
                         here = cell.state()["tcp_pose"]
