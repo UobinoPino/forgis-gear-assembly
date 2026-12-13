@@ -311,6 +311,7 @@ def main(argv=None) -> int:
                 return 1
 
             points, pixels, labels, seats, floors, plates, rings, sizes = {}, {}, {}, {}, {}, {}, {}, {}
+            colours = {}
             centres = {}
             for o in objects:
                 u, v = o["center"]["x"], o["center"]["y"]
@@ -330,6 +331,7 @@ def main(argv=None) -> int:
                     o.get("plate"),
                 )
                 rings[str(o["id"])], sizes[str(o["id"])] = o.get("ring"), o.get("d")
+                colours[str(o["id"])] = o.get("colour")
                 if "carrier" in o:
                     centres[str(o["id"])] = o
                 print(f"  {o['id']}{label}: x {x[0]:.4f}  y {x[1]:.4f}  top at z {x[2]:.4f} m")
@@ -444,7 +446,7 @@ def main(argv=None) -> int:
                             both = floors[choice] is not None and plates[where] is not None
                             rise = plates[where] - floors[choice] if both else None
                             status = pick_and_place(
-                                cell, cal, args, points[choice], place_point, quat, seats[where], rise
+                                cell, cal, args, points[choice], place_point, quat, seats[where], rise, colours[choice]
                             )
                         except (CellError, RuntimeError, ValueError) as e:
                             status = f"not done: {e}"

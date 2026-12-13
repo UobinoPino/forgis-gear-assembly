@@ -119,7 +119,7 @@ def main() -> int:
             before = np.array(seen["base"])
             print(f"\n{g['label']}, fingers opening along ({along[0]:+.2f}, {along[1]:+.2f}): taken and put back at "
                   f"({before[0]:.4f}, {before[1]:.4f})")
-            status = pick_and_place(cell, cal, args, before, before.copy(), quat)
+            status = pick_and_place(cell, cal, args, before, before.copy(), quat, colour=g.get("colour"))
             print(f"  pick and place: {status}")
             if cell.state().get("mode") != "ready":
                 print("  the robot is not ready: stopped here (look at the gear and the fingers)")
