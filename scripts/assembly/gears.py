@@ -41,6 +41,8 @@ def gear_policy(cell, args, table_tcp_z: float):
         ends in a protective stop."""
 
         def _run_force_touchdown(self, target_pose, z_start, z_floor, baseline):
+            if list(target_pose[:3]) == self.unload_at and self.seated_z is not None and getattr(args, "rl_sun", None):
+                return self.rl_insert_sun(target_pose)
             result = None
             if getattr(args, "quick_descent", False):
                 # the descent's first part quicker, the wrench still watched, to --quick-margin above where the
@@ -94,6 +96,42 @@ def gear_policy(cell, args, table_tcp_z: float):
                 # the cycle's own release, the fingers stayed wedged in a black gear's bore and carried it away)
                 self.let_go()
             return result
+
+        def rl_insert_sun(self, target_pose):
+            """Switch to 20 Hz RL servo insertion once hovering above the carrier's planets."""
+            from rl_sun_insert import RLInsertConfig, SunGearRLInserter
+
+            hover_pose = [
+                target_pose[0],
+                target_pose[1],
+                target_pose[2] + args.rl_hover_mm / 1000.0,
+                *target_pose[3:7],
+            ]
+            print(f"      [RL] Moving to hover {args.rl_hover_mm:.1f} mm above planets: Z={hover_pose[2] * 1000:.2f} mm")
+            self.cell.move_l(hover_pose, speed=args.speed, acceleration=args.acceleration)
+            time.sleep(0.2)
+
+            if self.pick_contact_z is not None and self.seat_rise is not None:
+                goal_z = self.pick_contact_z + self.seat_rise
+            else:
+                goal_z = self.seated_z - args.mesh_margin
+            seated_z = goal_z + args.mesh_margin
+            p_goal_est = [target_pose[0], target_pose[1], goal_z]
+
+            cfg = RLInsertConfig(
+                max_duration_s=args.rl_duration,
+                wrench_sign=args.rl_wrench_sign,
+                wrench_frame=args.rl_wrench_frame,
+                action_scale=args.rl_action_scale,
+            )
+            inserter = SunGearRLInserter(args.rl_sun, config=cfg)
+            res = inserter.insert(self.cell, p_goal_est=p_goal_est, seated_z=seated_z)
+            z_now = float(self.cell.state()["tcp_pose"][2])
+            if res["status"] == "success":
+                self.let_go()
+                return {"contact": True, "z_contact": z_now, "dfz_n": 0.0, "abs_dfz_n": 0.0, "steps": res["steps"]}
+            print(f"      [RL NOT SEATED] {res['status']}: {res['reason']} (still held, not released)")
+            return {"contact": False, "z_contact": z_now, "dfz_n": 0.0, "abs_dfz_n": 0.0, "steps": res["steps"]}
 
         def centre_across(self, baseline):
             """The gear pushed onto the tool's axis across the fingers too. The fingers open along one axis only:
