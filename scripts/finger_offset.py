@@ -51,6 +51,7 @@ def main() -> int:
     ap.add_argument("--gears", type=int, default=3, help="how many loose gears")
     ap.add_argument("--colour", help="only gears of this colour")
     ap.add_argument("--reach", type=float, default=0.38, help="gears at most this far from the observation pose, m")
+    ap.add_argument("--yaws", type=float, nargs="+", default=[0.0, 90.0], help="the fingers' turns, degrees")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--yes", action="store_true", help="someone is at the emergency stop")
     ours, rest = ap.parse_known_args()
@@ -103,7 +104,7 @@ def main() -> int:
     rows = []
     for g in chosen:
         at = np.array(g["base"])
-        for yaw in (0.0, 90.0):
+        for yaw in ours.yaws:
             quat = turned(quat0, yaw)
             along = np.array(Rotation.from_quat(quat).as_matrix()[:, 0])  # the fingers open along the tool's x
             seen = close_look(cell, cal, args, weights, start, at, "gear")
@@ -131,14 +132,16 @@ def main() -> int:
             rows.append((g["label"], yaw, before, moved, a, across))
             print(f"  moved ({moved[0]:+.2f}, {moved[1]:+.2f}) mm: {a:+.2f} along the fingers, {across:+.2f} across")
             at = after
-    print("\nthe gear's move as the fingers centred it (= the correction a pick needs there), mm:")
+    print("\nthe gear's move as the fingers centred it (= the correction a pick still needs there; with "
+          "finger_offset.json applied, what it leaves), mm:")
     for label, yaw, before, moved, a, across in rows:
         print(f"  {label:28s} at ({before[0]:+.3f}, {before[1]:.3f}) fingers {'x' if yaw == 0 else 'y'}: "
               f"along {a:+.2f}, across {across:+.2f}")
-    xs = [r[4] for r in rows if r[1] == 0.0]
-    ys = [r[4] for r in rows if r[1] == 90.0]
-    if xs and ys:
-        print(f"mean: x {np.mean(xs):+.2f} (spread {np.std(xs):.2f}), y {np.mean(ys):+.2f} (spread {np.std(ys):.2f}) mm")
+    for yaw in ours.yaws:
+        m = np.array([r[3] for r in rows if r[1] == yaw])
+        if len(m):
+            print(f"fingers turned {yaw:.0f} deg: the gears moved x {m[:, 0].mean():+.2f} (spread {m[:, 0].std():.2f}), "
+                  f"y {m[:, 1].mean():+.2f} (spread {m[:, 1].std():.2f}) mm, the farthest {np.hypot(*m.T).max():.2f}")
     return 0
 
 

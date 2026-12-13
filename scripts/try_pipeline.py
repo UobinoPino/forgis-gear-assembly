@@ -159,6 +159,11 @@ def options(argv=None):
     p.add_argument("--ring-press-max", type=float, default=15.0, help="ring: ... up to this if a side stays high, N")
     p.add_argument("--ring-kit", type=int, choices=(130, 140, 150, 160), help="ring: its kit, instead of the photo's")
     p.add_argument(
+        "--no-finger-offset",
+        action="store_true",
+        help="pick and place: the camera's places as they are, without calibration/tool/finger_offset.json",
+    )
+    p.add_argument(
         "--no-close-look",
         action="store_true",
         help="no second photo from straight above: of the carrier and the ring (ring), of the gear before it is "

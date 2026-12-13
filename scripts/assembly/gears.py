@@ -150,10 +150,40 @@ def gear_policy(cell, args, table_tcp_z: float):
     return policy
 
 
+def finger_correction(quat, args=None):
+    """(dx, dy) m to add to a point the camera gives, for the fingers to land on it (calibration/tool/
+    finger_offset.json, scripts/finger_offset.py), or None: no file, --no-finger-offset, or the fingers turned
+    more than its max_turn_deg from the turn it was measured at."""
+    import json
+    import math
+
+    from scipy.spatial.transform import Rotation
+
+    f = ROOT / "calibration" / "tool" / "finger_offset.json"
+    if (args is not None and getattr(args, "no_finger_offset", False)) or not f.exists():
+        return None
+    c = json.loads(f.read_text())
+    x = Rotation.from_quat(quat).as_matrix()[:, 0]  # the fingers open along the tool's x
+    yaw = math.degrees(math.atan2(x[1], x[0]))
+    turn = abs((yaw - c["fingers_yaw_deg"] + 180) % 360 - 180)  # (turned 180: the same line, not the same offset)
+    if turn > c["max_turn_deg"]:
+        print(f"  NOTE: the fingers turned {turn:.0f} deg from finger_offset.json's: no correction")
+        return None
+    return c["correction_mm"][0] / 1000, c["correction_mm"][1] / 1000
+
+
 def pick_and_place(cell, cal, args, pick_point, place_point, quat, seated=None, rise=None) -> str:
     """One cycle: the tip into the part at pick_point, the part put down at place_point (tops, base frame).
     seated: for a sun, the tip's height below which it sits on the plate, not on the planets' teeth (a first
-    guess); rise: how much higher the plate is than what the gear lies on now (the measure used once it is picked)."""
+    guess); rise: how much higher the plate is than what the gear lies on now (the measure used once it is picked).
+    Both points moved by finger_correction (the camera's places are where the parts are; the fingers land a little
+    off them, and the gear held in them is centred on the fingers)."""
+    corr = finger_correction(quat, args)
+    if corr is not None:
+        pick_point, place_point = list(pick_point), list(place_point)
+        for p in (pick_point, place_point):
+            p[0], p[1] = p[0] + corr[0], p[1] + corr[1]
+        print(f"  the fingers' correction (finger_offset.json): x {corr[0] * 1000:+.2f}, y {corr[1] * 1000:+.2f} mm")
     pick = cal.tcp_for_tip(pick_point, quat)
     place = cal.tcp_for_tip(place_point, quat)
     table = cal.tcp_for_tip([pick_point[0], pick_point[1], args.table_z], quat)[2]
