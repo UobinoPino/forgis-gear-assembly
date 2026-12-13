@@ -14,7 +14,10 @@ the foot: its wall still faces the camera), its brightness matched to the table 
 parts and the pasted ones -- is the silhouette the geometry gives, as in real_ortho_v*.
 
 The sessions of an exposure go together (--new: cam2's gain at 0 dB; --old: before, the table saturated); the
-validation layout (bench_3c, real_ortho_v3_val) is never used.
+validation layout (bench_3c, real_ortho_v3_val) is used only with --with-val, for the final model:
+
+    python scripts/paste_real.py --with-val --new bench_3a bench_3b bench_3c --old --only bench_3c \
+        --variants 20 --remove 0.35 --paste 4 12 --out datasets/real_paste_c --seed 2
 """
 
 from __future__ import annotations
@@ -274,9 +277,11 @@ def main() -> None:
     ap.add_argument("--remove", type=float, default=0.0, help="the chance of taking each of a photo's own parts away")
     ap.add_argument("--skip-original", action="store_true", help="only the pasted versions, not the photos themselves")
     ap.add_argument("--variants-old", type=int, default=None, help="--variants for the old exposure's photos")
+    ap.add_argument("--with-val", action="store_true", help="let bench_3c (the validation layout) in: the final model")
+    ap.add_argument("--only", nargs="*", default=None, help="write only these sessions' photos (cut-outs from all)")
     args = ap.parse_args()
-    if "bench_3c" in args.new + args.old:
-        raise SystemExit("bench_3c is the validation layout: not used here")
+    if "bench_3c" in args.new + args.old and not args.with_val:
+        raise SystemExit("bench_3c is the validation layout: not used here (--with-val for the final model)")
     rng = np.random.default_rng(args.seed)
     ortho = Ortho.load()
     (args.out / "images" / "train").mkdir(parents=True, exist_ok=True)
@@ -304,6 +309,8 @@ def main() -> None:
         print(f"  {len(pool)} cut-outs: {kinds}")
         variants = args.variants if group_name == "new" or args.variants_old is None else args.variants_old
         for sc in scenes:
+            if args.only is not None and not any(sc.name.startswith(f"{o}_") for o in args.only):
+                continue
             H, W = sc.view.valid.shape
             for k in range(1 if args.skip_original else 0, variants + 1):
                 image = sc.view.image.copy()

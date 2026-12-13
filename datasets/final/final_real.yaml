@@ -1,0 +1,12 @@
+# real-based images only (no synthetic), layout C's included: for the final model if a real-only run wins.
+# val is layout C again: trained on now, so its score is only a check that nothing broke, not a measure.
+train:
+  - ../real_paste_v2/images/train
+  - ../real_paste_v1/images/train
+  - ../real_paste_c/images/train
+val: ../real_ortho_v3_val/images/val
+names:
+  0: carrier
+  1: ring
+  2: gear
+  3: peg
