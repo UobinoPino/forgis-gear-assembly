@@ -206,6 +206,9 @@ class Camera:
 
     max_speed = 0.08  # m/s
     max_turn = 3.0  # deg/s
+    # s: the moment a frame shows is its stamp plus this (2026-12-13: -0.025..+0.040 s over 16 frames at 3-6 cm/s,
+    # median +0.005 by scripts/motion_lag.py; 0.002-0.006 over 4 frames at 6 cm/s, cubic poses: ~0.3 mm at 6 cm/s)
+    offset = 0.005
 
     def __init__(self, cfg, poses: PoseLog, camera: str = "cam2"):
         self.cfg, self.poses, self.camera = cfg, poses, camera
@@ -223,7 +226,7 @@ class Camera:
 
     def judge(self, image, stamp: float, wait: float = 1.0, laptop=(math.nan, math.nan)) -> Frame:
         """The frame with its pose, and whether it can be used."""
-        at = self.poses.pose_at(stamp, wait)
+        at = self.poses.pose_at(stamp + self.offset, wait)
         width, gripper_moving = self.poses.gripper_at(stamp)
         f = Frame(image, stamp, None, gripper_width=width, laptop=laptop)
         if at is None:
