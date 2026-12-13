@@ -26,6 +26,17 @@ What the second run showed (13 December, 169 touches, not in), and what was chan
   together over the rounds, a pair of planets that says something impossible is left out (the near planet
   alone, with the depth the teeth have), and "in" is judged from where the ring, level, was really stopped.
 - The ring was several mm off the carrier's axis (the old detector's box). Edges are looked for 8 mm each way.
+What the third run showed (green 130 kit): pressed with 4 N on a far planet, the ring turned about 4 deg in
+the fingers (the far side up: it is the torque about the fingers that the grip does not hold). So the ring is
+not pressed on a far planet to feel what the grip gives (1 mm per N is assumed), a touch is never more than
+3 N, and level the near side leads by 2 deg, so that what the 4 N press meets first is near the fingers. Teeth
+that need more than that to slide in are the price: those cases below pass less often than before.
+What the fourth run showed (green 130, refined calibration): the same tilted touch, felt again, reads up to 2.5
+mm differently on the near planets too: lifted and lowered, the ring settles a little differently in the fingers
+each time. Readings are put together over the rounds; a level touch that is stopped right where it began
+(the ring hangs lower than it did, e.g. turned by a press) has how the ring hangs felt again before going on;
+and before the fingers open, the ring is lifted 2 mm and lowered again as a new touch: only a ring that
+is in the teeth comes down as low again.
 
 The search (fit_ring). The fingers hold the ring between two planets ("near"), two are across ("far"). Positions
 are in mm from where the photo says the carrier's axis is: `r` towards the fingers, `t` across.
@@ -33,8 +44,7 @@ are in mm from where the photo says the carrier's axis is: `r` towards the finge
    it must stop there. The four heights (one per planet) say how the ring hangs (two opposite planets: the same
    height if it is level along their line) and where the planets' tops are. The tool leans to make up for it,
    and the four are felt again, up to three rounds; the rounds after the first count together. Then, level, its
-   wall over a far planet: where it stops there, and how much lower pressed with 4 N (what the grip gives: a
-   ring that is stopped and pressed must not look like one going down).
+   wall over a far planet: where it stops there (the tilted touches say it lower than it is).
 2. Each planet's edge. Tilted towards one planet, only that planet can stop the ring. Between a place where it
    goes down 3.5 mm between that planet's teeth and one where it does not, the place is halved until the edge is
    known to 0.4 mm. A "no" is believed only after three turns a third of a tooth apart (a tooth on a tooth also
@@ -42,12 +52,12 @@ are in mm from where the photo says the carrier's axis is: `r` towards the finge
 3. The axis. Two opposite planets' edges are as far from the true axis: their middle is the axis along that
    line, however deep the edge itself is. If the depth they give is none the teeth can have, the far planet is
    not believed: the near one's edge, with the depth the other pair gives or the teeth's own.
-4. There, level, the near side a degree ahead, down between all four and to the plate. If not at once: the
+4. There, level, the near side two degrees ahead, down between all four and to the plate. If not at once: the
    places around it on a net that gets denser, out to 2.5 mm, each at two turns; where the teeth rub, pressed
    harder without lifting out. "In" is only said well below what the grip gives; then levelled and worked
    down to the plate, and it stays "in" only if it never comes back up.
 If the ring is not in: all of it once more from how it hangs, up to four times and 360 touches in all, with 1 N
-more on the touches and on the press (teeth that did not let the ring's in). A pass whose axis no pair of
+more on the touches (never more than 3) and on the press (teeth that did not let the ring's in). A pass whose axis no pair of
 planets agrees on tries only a few places before the next. The fingers are never opened unless the ring is
 between the teeth of all four.
 The same code runs on the robot (try_pipeline.py gives `probe` the arm) and here (`probe` is a model).
@@ -145,7 +155,7 @@ class Policy:
     grid: float = 0.25  # level: the places tried around the axis found end up this far apart, mm
     wide: float = 2.5  # ... out to this far from it, mm
     tries: int = 2  # ... each at this many turns
-    lead: float = 1.0  # ... the near side this much ahead, deg (the near planets set the train, the far follow)
+    lead: float = 2.0  # ... the near side this much ahead, deg (the near planets set the train, the far follow)
     touch: float = 2.0  # a touch is this force, N
     seat: float = 4.0  # working the ring down once it is in the teeth: from this force, N
     push: float = 8.0  # ... up to this
@@ -153,10 +163,18 @@ class Policy:
     drop: float = 3.5  # tilted: a yes is looked for down to this below where a no stops, mm
     sink: float = 6.0  # level: a yes is the ring this far down between the planets, mm
     above: float = 24.0  # the first touches start this far above where the planets' tops are expected, mm
-    below: float = 9.0  # ... and give up this far below
+    below: float = 15.0  # ... and give up this far below (13 December: a ring hanging 5 deg met them 9 lower)
     recheck: int = 12  # ... after so many places, the planets' tops are felt again (is the ring held as before?)
     sense: float = 0.25  # a planet that takes the ring less far into mesh than this is not believed, mm
     deepest: float = 1.8  # ... nor one that takes it further than this
+    give: float = 1.0  # what the grip is taken to give when a far planet stops the ring, mm per N
+    feel_give: bool = False  # ... or felt: pressed there with `seat` (on the robot that press turned the ring)
+    press: int = 999  # level: a ring stopped below the near planets' tops is pressed with `seat` at so many places
+    relevel: bool = False  # ... and after a press that did not get it in, how it hangs is felt again
+    twice: bool = False  # tilted, a planet that takes the ring is believed only if it does so twice running
+    cap: float = 99.0  # ... and never further into mesh than `deepest` plus this, mm (the teeth's tips on its roots)
+    photo: bool = False  # the axis as the photo says, no edges felt: only the level net around it
+    firm: float = 3.0  # a touch is never more than this, N (more turns the ring in the fingers on a far planet)
     slack: float = 0.9  # tilted: a yes is the ring within this of as far down as it is let, mm
     passes: int = 4  # if the ring is not in after all that: all of it once more, so many times in all
     early: int = 45  # ... and in all but the last of them, level, no more than so many places are tried
@@ -188,7 +206,11 @@ class Fit:
 
 
 class _Spent(Exception):
-    """The touches allowed are used up."""
+    """The touches allowed are used up. A probe may raise it too, with its reason (its time is over): the search
+    ends there as it does when the touches are used up."""
+
+
+Spent = _Spent
 
 
 class _Again(Exception):
@@ -225,13 +247,14 @@ def fit_ring(probe, gear: Gear, pol: Policy, say=print) -> Fit:
             if fit.status in ("seated", "in") or not left:
                 break
             if fit.status == "level":  # the axis found was not it, or teeth that did not let the ring's in
-                mind["feel"] = min(pol.seat, mind["feel"] + 1.0)
+                mind["feel"] = min(pol.seat, pol.firm, mind["feel"] + 1.0)
                 mind["seat"] = min(pol.push - 2.0, mind["seat"] + 1.0)
             say(
                 f"      Touch {fit.touches}: all of it once more, from how the ring hangs, touches with {mind['feel']:.0f} N"
             )
-    except _Spent:
-        say(f"      Touch {fit.touches}: the {pol.budget} touches allowed are used up ({fit.status})")
+    except _Spent as why:
+        reason = why.args[0] if why.args else f"the {pol.budget} touches allowed are used up"
+        say(f"      Touch {fit.touches}: {reason} ({fit.status})")
     return fit
 
 
@@ -344,7 +367,9 @@ def _fit(probe, gear: Gear, pol: Policy, say, fit: Fit, mind: dict, few: int) ->
         if h is None:
             h = felt
         low, told = h, f"it gave {fit.soft:.2f} mm per N when pressed"
-        if feel < seat:
+        if not pol.feel_give:
+            fit.soft, told = pol.give, f"the grip is taken to give {pol.give:.1f} mm per N"
+        elif feel < seat:
             low, _ = touch(*at, h, fit.top - pol.sink, seat, resting=True)
             fit.soft = max(0.0, h - low) / (seat - feel)
             told = f"with {seat:.0f} N instead of {feel:.0f} it gives {h - low:.1f} mm"
@@ -374,6 +399,8 @@ def _fit(probe, gear: Gear, pol: Policy, say, fit: Fit, mind: dict, few: int) ->
     def enters(i, x):
         nonlocal last_in
         key = round(x, 2)
+        if x < -(pol.deepest + pol.cap):  # tips on roots: no ring passes there, whatever is felt
+            return False
         if key not in seen[i]:
             seen[i][key] = False
             # the ring cannot be stopped higher here than at the nearest place where it was pushed further into
@@ -385,6 +412,8 @@ def _fit(probe, gear: Gear, pol: Policy, say, fit: Fit, mind: dict, few: int) ->
             for k in range(pol.turns):
                 v = turn_in[i] + PITCH * k / pol.turns
                 h, _ = tilted(i, x, v, max(start, here + pol.lift), here - drop)
+                if h <= here - drop + pol.slack and pol.twice:
+                    h, _ = tilted(i, x, v, max(start, here + pol.lift), here - drop)
                 if h <= here - drop + pol.slack:
                     seen[i][key], turn_in[i] = True, wrap(v)
                     last_in = (i, x * ways[i][0], x * ways[i][1], wrap(v))
@@ -439,7 +468,7 @@ def _fit(probe, gear: Gear, pol: Policy, say, fit: Fit, mind: dict, few: int) ->
         return x, {a: -(x[a] + x[b]) / 2 for a, b in ((0, 2), (1, 3)) if None not in (x[a], x[b])}
 
     # 3. the axis: in the middle between two opposite planets' edges
-    x, depths = edges()
+    x, depths = ([None] * 4, {}) if pol.photo else edges()
     # teeth's tips on the others' roots stop the ring about 1 mm into mesh, the same at all four planets. A pair
     # of opposite planets that says otherwise: the far one is not believed (the ring is held by its near side:
     # what the far side feels is soft), the near one with the depth the others give, or the teeth's own
@@ -455,7 +484,9 @@ def _fit(probe, gear: Gear, pol: Policy, say, fit: Fit, mind: dict, few: int) ->
             return -depth - x[near]
         return 0.0 if x[far] is None else depth + x[far]  # (neither: as the photo says, along this line)
 
-    if sum(v is None for v in x) >= 2 and feel < seat and few:  # teeth that do not let the ring's in with this
+    if (
+        not pol.photo and sum(v is None for v in x) >= 2 and feel < min(seat, pol.firm) and few
+    ):  # teeth that do not let the ring's in with this
         mind["feel"] = feel + 1.0
         raise _Again(f"two planets or more never took the ring: touches now with {feel + 1:.0f} N")
     a, b = between(0, 2), between(1, 3)
@@ -486,14 +517,25 @@ def _fit(probe, gear: Gear, pol: Policy, say, fit: Fit, mind: dict, few: int) ->
 
     pressed = False  # a ring that was stopped has been pressed hard
 
-    def goes_in(r, t, v):
+    moved = [0]  # how often the ring was found hanging differently, level
+
+    def goes_in(r, t, v, may=True):
         """The height the ring reaches if all four planets take it there, else None."""
-        nonlocal pressed
+        nonlocal pressed, start
         at = (r, t, v, comp[0] + pol.lead, comp[1])
-        h, _ = touch(*at, start, top - sink, feel)
-        if deep < h <= top + ahead - 0.45 and feel < seat:  # below the near planets' tops and stopped
+        h, hit = touch(*at, start, top - sink, feel)
+        if hit and h >= start - 0.8 and moved[0] < 6:  # stopped where it began: it hangs lower than it did
+            moved[0] += 1
+            say(f"      Touch {fit.touches}: level, the ring is stopped where the touch began: how it hangs, again")
+            if hangs(max(high) + 6.0 + fit.soft * feel, 1) is None:
+                raise _Again("a planet was not felt where it was")
+            start = max(start, fit.top + gear.outer * math.sin(math.radians(pol.lead + 1.0)) + 1.0)
+            at = (r, t, v, comp[0] + pol.lead, comp[1])
+            h, hit = touch(*at, start, top - sink, feel)
+        if deep < h <= top + ahead - 0.45 and feel < seat and may:  # below the near planets' tops and stopped
             was = h  # teeth that rub? harder, from where it is
             h, _ = touch(*at, h, top - sink, seat, resting=True)
+            pressed = pressed or (pol.relevel and h > deep)
             # stopped on the far planets it would only give as the grip gives, and be about `behind` below the
             # tops: further than that, it slides between teeth. Then harder still
             slides = h <= was - fit.soft * (seat - feel) - 0.6 or h <= top - behind - fit.soft * seat - 1.0
@@ -525,7 +567,7 @@ def _fit(probe, gear: Gear, pol: Policy, say, fit: Fit, mind: dict, few: int) ->
 
     places = net()
     if few:  # an axis that no pair of opposite planets agrees on: not many places tried around it
-        places = places[: min(few, (12, 30, few)[len(good)])]
+        places = places[: few if pol.photo else min(few, (12, 30, few)[len(good)])]
     for k, (dr, dt) in enumerate(places):
         if k and k % pol.recheck == 0 and level_on(k // pol.recheck % 4, top + 4.5)[1] is None:
             raise _Again("the ring is no longer held as it was felt")
@@ -533,11 +575,12 @@ def _fit(probe, gear: Gear, pol: Policy, say, fit: Fit, mind: dict, few: int) ->
         tries = pol.tries + (k < 3)
         for j in range(tries):
             v = turn_for(r, t) + PITCH * (j + 0.5 * (k % 2)) / tries
-            h = goes_in(r, t, v)
+            h = goes_in(r, t, v, k < pol.press)
             if h is None:
-                if pressed:  # pressed hard and not in: is it still held the same?
-                    pressed, turned = False, hangs(max(high) + 6.0 + fit.soft * feel, 1, keep=True)
-                    if turned is None or turned > 2 * pol.level:
+                if pressed:  # pressed and not in: is it still held the same?
+                    pressed = False
+                    turned = hangs(max(high) + 6.0 + fit.soft * feel, 1, keep=not pol.relevel)
+                    if turned is None or (turned > 2 * pol.level and not pol.relevel):
                         raise _Again("pressed, the ring turned in the fingers: it is not pressed that hard again", True)
                 continue
             fit.place = k
@@ -545,6 +588,16 @@ def _fit(probe, gear: Gear, pol: Policy, say, fit: Fit, mind: dict, few: int) ->
                 f"      Touch {fit.touches}: all four planets take the ring, {math.hypot(dr, dt):.2f} mm from the "
                 f"axis found: down {top - h:.1f} mm"
             )
+
+            def sure(h, r=r, t=t, v=v):
+                """Lifted 2 mm (still deep in the teeth) and lowered again as a new touch: a ring that only hung
+                low (it settles differently each time) comes down higher now, one in the teeth as low again."""
+                again, _ = touch(r, t, v, comp[0], comp[1], h + 2.0, plate - 0.5, seat)
+                if again <= deep - 1.0:
+                    return True
+                say(f"      Touch {fit.touches}: felt again, it is at {top - again:.1f} mm down: it was not in")
+                return False
+
             lows = []  # level now, and to the plate; if the teeth rub, a little harder each time
             for step in range(8):
                 press = min(seat + step, pol.push)
@@ -553,11 +606,13 @@ def _fit(probe, gear: Gear, pol: Policy, say, fit: Fit, mind: dict, few: int) ->
                 if h > deep + 1.0:
                     break
                 if h <= plate + 2.5:
+                    if not sure(h):
+                        break
                     fit.r, fit.t, fit.height, fit.status = r, t, h - top, "seated"
                     return
                 say(f"      Worked down with {press:.0f} N: {top - h:.1f} mm of {gear.depth:.0f}")
             # not on the plate: in only if, level, it never came back up and was well down every time at the end
-            if len(lows) == 8 and max(lows[-3:]) <= deep - 1.0:
+            if len(lows) == 8 and max(lows[-3:]) <= deep - 1.0 and sure(h):
                 fit.r, fit.t, fit.height, fit.status = r, t, h - top, "in"
                 return
             say(f"      Touch {fit.touches}: level, it is at {top - h:.1f} mm down: it was not in. Going on")
@@ -589,6 +644,9 @@ class Bench:
         first=0.0,  # the force the first teeth need to turn the train to themselves, N, up to
         twist=0.0,  # pressed with 5 N or more on what stops it, the ring turns in the fingers by up to this, deg
         knock=0.0,  # once, at some touch, the carrier is pushed this far, mm
+        tender=0.0,  # a press of this many N at the far planets (less nearer the fingers: it is the torque) turns the
+        # ring in the fingers, the pressed side up, by up to `twist` (0: any press of 5 N, either way)
+        wobble=0.0,  # at each touch the ring hangs up to this much differently, each way, and back (a pivot), deg
         unsure=0.0,  # the same stop, felt again, reads up to this much higher or lower on a far planet, mm
         truth=None,  # {"r", "t", "lean", "side", "top"}: these as given instead of drawn
     ):
@@ -607,7 +665,8 @@ class Bench:
         self.noise, self.slip, self.creep, self.nudge, self.ghost = noise, slip, creep, nudge, ghost
         soft = soft if isinstance(soft, tuple) else (0.0, soft)
         self.soft, self.rub, self.give = rng.uniform(*soft), rng.uniform(0.3, rub), rng.uniform(0, far)
-        self.unsure = unsure
+        self.unsure, self.tender, self.wobble = unsure, tender, wobble
+        self.hung = (self.lean, self.side)
         self.slide, self.first, self.twist = slide, rng.uniform(0, first), twist
         self.knock, self.knock_at, self.count = knock, rng.randrange(6, 70), 0
         turned = max(-2.5 * yaw, min(2.5 * yaw, rng.gauss(0, yaw)))
@@ -639,6 +698,9 @@ class Bench:
             self.cr += self.knock * math.cos(way)
             self.ct += self.knock * math.sin(way)
         cx, cy = self.cr + r + rng.gauss(0, 0.03), self.ct + t + rng.gauss(0, 0.03)
+        if not on:  # lifted clear and lowered again: it settles in the fingers a little differently each time
+            self.w_lean, self.w_side = (rng.uniform(-self.wobble, self.wobble) for _ in range(2))
+        lean, side = lean + getattr(self, "w_lean", 0.0), side + getattr(self, "w_side", 0.0)
         sr, ss = math.sin(math.radians(lean + self.lean)), math.sin(math.radians(side + self.side))
         tilt = math.hypot(lean + self.lean, side + self.side)
         u = g.R * math.radians(turn)
@@ -686,7 +748,7 @@ class Bench:
             if i in engaged and kind == 1:
                 k += 1
                 continue
-            if h > top + 2.5 and not resting:
+            if h > top + 2.5 and not resting and not on:  # (a press goes on from where the ring is)
                 give = self.soft * (levers.get((kind, i), 0.0) / 110.0) ** 2  # what the grip gives there at 2 N
                 if h - top > 2.8 + 0.75 * give:  # started below a contact, pressing on it
                     self.crashes += 1
@@ -750,7 +812,18 @@ class Bench:
                 self.side += rng.gauss(0, self.slip)
                 self.cr += rng.gauss(0, self.creep)
                 self.ct += rng.gauss(0, self.creep)
-                if force >= 5.0 and self.twist:
+                if self.tender and self.twist:
+                    if i >= 0 and force * lever / 110.0 >= self.tender:
+                        turn = rng.uniform(0.3, 1.0) * self.twist
+                        self.lean -= turn * self.planets[i][2]
+                        self.side -= turn * self.planets[i][3]
+                        # held by the fingers, it turns only so far from how it first hung (it would fall out)
+                        far = math.hypot(self.lean - self.hung[0], self.side - self.hung[1])
+                        if far > 1.5 * self.twist:
+                            k = 1.5 * self.twist / far
+                            self.lean = self.hung[0] + (self.lean - self.hung[0]) * k
+                            self.side = self.hung[1] + (self.side - self.hung[1]) * k
+                elif force >= 5.0 and self.twist:
                     self.lean += rng.uniform(-self.twist, self.twist)
                     self.side += rng.uniform(-self.twist, self.twist)
                 if self.slide and i >= 0 and not resting:  # the carrier gives way: this planet further from the ring
@@ -774,6 +847,21 @@ CASES = [  # name, what differs from Bench's defaults, the share of tries that m
     ("as on the robot, 13 December", {"truth": ROBOT}, 0.99),
     ("as on the robot, tight teeth", {"truth": ROBOT, "slack": (0.1, 0.2)}, 0.98),
     ("as on the robot, second run: a soft, unsure grip", {"truth": ROBOT, **SOFT}, 0.95),
+    (
+        "as on the robot, third run: 4 N on a far planet turns the ring 4 deg",
+        {"truth": ROBOT, **SOFT, "twist": 4.0, "tender": 3.5},
+        0.90,
+    ),
+    (
+        "as on the robot, fourth run: it also settles 1.2 deg differently at each touch",
+        {"truth": ROBOT, **SOFT, "twist": 4.0, "tender": 3.5, "wobble": 1.2},
+        0.85,
+    ),
+    (
+        "fourth run at its worst: settles up to 2.5 deg differently, axis up to 2.5 mm off",
+        {**SOFT, "twist": 4.0, "tender": 3.5, "wobble": 2.5, "centre": 2.5},
+        0.55,
+    ),
     ("soft, unsure grip, axis up to 6 mm off", {"centre": 6.0, **SOFT}, 0.93),
     ("soft, unsure grip, tight teeth", {**SOFT, "slack": (0.1, 0.25)}, 0.78),
     ("soft, unsure grip, teeth that rub", {**SOFT, "rub": 6.0}, 0.75),
@@ -786,20 +874,20 @@ CASES = [  # name, what differs from Bench's defaults, the share of tries that m
     ("planets 4 deg from where the photo says", {"yaw": 4.0}, 0.98),
     ("noisy heights: 0.5 mm", {"noise": 0.5}, 0.98),
     ("soft grip: far stops read 2 mm low", {"soft": 2.0}, 0.98),
-    ("teeth that rub (up to 7 N)", {"rub": 7.0}, 0.99),
+    ("teeth that rub (up to 7 N)", {"rub": 7.0}, 0.80),
     ("the ring creeps in the fingers", {"slip": 0.05, "creep": 0.02}, 0.97),
     ("the train moves when the ring is lifted", {"nudge": 0.4}, 0.98),
     ("3% of the stops are none", {"ghost": 0.03}, 0.95),
     ("far side gives 0.6 mm sideways", {"far": 0.6}, 0.98),
     ("the carrier slides 0.1 mm at each stop on teeth", {"slide": 0.1}, 0.98),
     ("the carrier is pushed 1.5 mm once", {"knock": 1.5}, 0.98),
-    ("teeth that need up to 3.5 N to let the first in", {"first": 3.5}, 0.98),
+    ("teeth that need up to 3.5 N to let the first in", {"first": 3.5}, 0.90),
     ("pressed hard, the ring turns 2 deg in the fingers", {"twist": 2.0}, 0.97),
     ("as on the robot, soft grip and noisy heights", {"truth": ROBOT, "soft": 2.0, "noise": 0.4}, 0.98),
     (
         "as on the robot, teeth that rub and hardly turn",
         {"truth": ROBOT, "rub": 7.0, "cam": (0.34, 0.5), "first": 3.0},
-        0.97,
+        0.80,
     ),
     ("as on the robot, the carrier slides and is pushed", {"truth": ROBOT, "slide": 0.1, "knock": 1.0}, 0.97),
     (

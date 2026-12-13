@@ -87,18 +87,27 @@ class Calibration:
     tip: np.ndarray | None  # the closed fingers' tip in the tool frame (m); None before calibrate_fingertip.py
 
     @classmethod
-    def load(cls, camera: str = "cam2") -> Calibration:
+    def load(cls, camera: str = "cam2", refined: bool = True) -> Calibration:
+        """The board's calibration (intrinsics.json, hand_eye.json), or where there is a refined.json
+        (scripts/selfcal_hand_eye.py: refined on survey photos of parts that stood still) its tcp_T_camera, K, D.
+        refined=False: the board's, whatever there is."""
         intrinsics = json.loads(find(f"{camera}/intrinsics.json").read_text())
         hand_eye = json.loads(find(f"{camera}/hand_eye.json").read_text())
+        better = {}
+        if refined:
+            try:
+                better = json.loads(find(f"{camera}/refined.json").read_text())
+            except FileNotFoundError:
+                pass
         try:
             tip = np.array(json.loads(find("tool/fingertip.json").read_text())["tcp_T_tip_xyz"])
         except FileNotFoundError:
             tip = None
         return cls(
-            K=np.array(intrinsics["fisheye"]["K"]),
-            D=np.array(intrinsics["fisheye"]["dist"]),
+            K=np.array(better.get("K", intrinsics["fisheye"]["K"])),
+            D=np.array(better.get("D", intrinsics["fisheye"]["dist"])),
             width=int(intrinsics["image_size"][0]),
-            tcp_T_camera=np.array(hand_eye["tcp_T_camera"]),
+            tcp_T_camera=np.array(better.get("tcp_T_camera", hand_eye["tcp_T_camera"])),
             base_T_board=np.array(json.loads(board.read_text())["base_T_board"])
             if (board := DATA / "calib" / camera / "board.json").exists()  # the board located since (locate_board.py)
             else np.array(hand_eye["base_T_board"]),
