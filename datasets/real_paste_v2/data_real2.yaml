@@ -1,0 +1,11 @@
+# real-based images only (real_paste_v2 and v1, no synthetic), validated on real_ortho_v3_val (layout C, held out):
+# the "no synthetic" recipe, to compare with data_mix2.yaml
+train:
+  - images/train
+  - ../real_paste_v1/images/train
+val: ../real_ortho_v3_val/images/val
+names:
+  0: carrier
+  1: ring
+  2: gear
+  3: peg
