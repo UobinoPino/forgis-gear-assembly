@@ -8,11 +8,11 @@ from every photo so far.
     cfg = CellConfig.load()
     poses = PoseLog(cfg).start()                  # the robot's state 5 times a second, in the background
     camera = Camera(cfg, poses)                   # cam2's frames, each with the pose at its own stamp
-    tracker = Tracker(Locator("models/gears_ortho_v5.pt"))
+    tracker = Tracker(Locator("models/gears_ortho_v5.pt"), clock=poses.latest)
     tracker.add(camera.frame())                   # a frame at rest: no need to wait for the picture to settle
-    watcher = Watcher(camera, tracker).start()    # and while the arm works, frames looked at in the background
-    ...                                           # the task moves the arm meanwhile (its own connection)
-    parts, carriers = tracker.parts()             # forgis_team.world's merge of every frame so far
+    watcher = Watcher(camera, tracker).start()    # and while the arm works, frames looked at in the background,
+    ...                                           # each merged with the rest at once (the task moves the arm)
+    parts, carriers, version = tracker.latest()   # the estimate with every frame so far, without waiting
     watcher.holding = 130.0                       # a part of 130 mm in the fingers: the frames don't take it as one
     tracker.forget(x, y)                          # a part was taken from there: what older frames saw there goes
     watcher.stop(); poses.stop()
@@ -271,20 +271,24 @@ def held_region(view, tcp_pose, diameter_mm: float, below_mm: float = 40.0, abov
 
 
 class Tracker:
-    """The parts on the table from every frame so far (forgis_team.world's merge of all their sightings). Thread
-    safe: a Watcher adds frames while the task asks for the parts."""
+    """The parts on the table from every frame so far (forgis_team.world's merge of all their sightings), updated
+    as frames come. Thread safe: a Watcher adds frames (and merges them) while the task reads latest().
+    clock: the cell's time now (PoseLog.latest), for forget()."""
 
-    def __init__(self, locator, max_views: int = 150):
-        self.loc, self.max_views = locator, max_views
+    def __init__(self, locator, max_views: int = 150, clock=None):
+        self.loc, self.max_views, self.clock = locator, max_views, clock
         self.views: list[tuple] = []  # (stamp, view, seen, kept: a survey view, never dropped)
+        self.version = 0  # one more at every change of the views
+        self._forgets: list[tuple] = []  # (x, y, radius, before)
         self._lock = threading.Lock()
         self._cache = None
+        self._latest = None  # (parts, carriers, version)
 
     def add_views(self, views, stamp: float = -math.inf) -> None:
         """Views already looked at (look()'s (view, seen), e.g. the survey's): kept however many frames come."""
         with self._lock:
             self.views += [(stamp, v, s, True) for v, s in views]
-            self._cache = None
+            self._changed()
 
     def add(self, frame: Frame, holding: float | None = None) -> int:
         """Look at a usable frame; holding: the diameter (mm) of a part in the fingers, kept out. Returns the number
@@ -299,46 +303,69 @@ class Tracker:
         found = self.loc.detector.detect([view.image])[0]
         seen = self.loc.place(view, found)
         with self._lock:
+            for x, y, r, before in self._forgets:  # a frame taken before a change there, looked at after it
+                if frame.stamp < before:
+                    _blind(view, seen, x, y, r)
             self.views.append((frame.stamp, view, seen, False))
             moving = [i for i, x in enumerate(self.views) if not x[3]]
             while len(moving) > self.max_views:
                 self.views.pop(moving.pop(0))
                 moving = [i - 1 for i in moving]
-            self._cache = None
+            self._changed()
         return len(seen)
 
     def forget(self, x: float, y: float, radius: float = 0.09, before: float | None = None) -> None:
         """Something changed there (a part taken, or put down): the frames taken before `before` (the cell's clock;
-        default: every frame so far) no longer say anything about that disc, neither what they saw there nor that
-        they saw it empty."""
+        default: now by the clock, else the newest frame's stamp) no longer say anything about that disc, neither
+        what they saw there nor that they saw it empty; also those still being looked at."""
+        if before is None:
+            before = self.clock() if self.clock else max((v[0] for v in self.views), default=math.inf) + 1e-3
         with self._lock:
+            self._forgets.append((x, y, radius, before))
             for stamp, view, seen, _ in self.views:
-                if before is not None and stamp >= before:
-                    continue
-                seen[:] = [s for s in seen if math.isnan(s.x) or math.hypot(s.x - x, s.y - y) > radius]
-                u, v = view.to_pixel(x, y)
-                rr = radius * 1000 * view.ppm
-                hh, ww = view.valid.shape
-                yy, xx = np.ogrid[:hh, :ww]
-                view.valid &= (xx - float(u)) ** 2 + (yy - float(v)) ** 2 > rr**2
-            self._cache = None
+                if stamp < before:
+                    _blind(view, seen, x, y, radius)
+            self._changed()
+
+    def _changed(self) -> None:
+        self._cache = None
+        self.version += 1
 
     def parts(self):
-        """(parts, carriers) as Locator.merge gives them, over every view so far."""
+        """(parts, carriers) as Locator.merge gives them, over every view so far (merged now if a frame came since
+        the last merge: up to ~1 s with 150 views on the laptop's CPU)."""
         with self._lock:
             if self._cache is None:
                 self._cache = self.loc.merge([(v, s) for _, v, s, _ in self.views])
+                self._latest = (*self._cache, self.version)
             return self._cache
+
+    def latest(self):
+        """(parts, carriers, version) of the last merge, at once (a Watcher merges after every frame); None before
+        the first. The version says whether it changed since the last read."""
+        return self._latest
+
+
+def _blind(view, seen: list, x: float, y: float, radius: float) -> None:
+    """A view no longer says anything about the disc: its sightings there dropped, the disc unseen."""
+    seen[:] = [s for s in seen if math.isnan(s.x) or math.hypot(s.x - x, s.y - y) > radius]
+    u, v = view.to_pixel(x, y)
+    rr = radius * 1000 * view.ppm
+    hh, ww = view.valid.shape
+    yy, xx = np.ogrid[:hh, :ww]
+    view.valid &= (xx - float(u)) ** 2 + (yy - float(v)) ** 2 > rr**2
 
 
 class Watcher:
     """Frames taken and looked at in the background, one after the other, while the task works: each usable one
-    added to the tracker. holding: set it to a held part's diameter (mm) while the fingers hold one, None after."""
+    added to the tracker and merged with the rest at once (merge=True), so that tracker.latest() is always the
+    estimate with every frame so far; on_update(parts, carriers) is called after each. holding: set it to a held
+    part's diameter (mm) while the fingers hold one, None after."""
 
-    def __init__(self, camera: Camera, tracker: Tracker, pause: float = 0.0):
-        self.camera, self.tracker, self.pause = camera, tracker, pause
+    def __init__(self, camera: Camera, tracker: Tracker, pause: float = 0.0, merge: bool = True, on_update=None):
+        self.camera, self.tracker, self.pause, self.merge, self.on_update = camera, tracker, pause, merge, on_update
         self.holding: float | None = None
-        self.taken = self.used = 0
+        self.taken = self.used = self.updates = 0
         self.skipped: dict[str, int] = {}
         self.errors: list[str] = []
         self._stop = threading.Event()
@@ -364,6 +391,11 @@ class Watcher:
                     held = [h for h in (before, self.holding) if h]
                     self.tracker.add(f, holding=max(held) if held else None)
                     self.used += 1
+                    if self.merge:
+                        parts, carriers = self.tracker.parts()
+                        self.updates += 1
+                        if self.on_update:
+                            self.on_update(parts, carriers)
                 else:
                     key = f.why.split(" at ")[0]
                     self.skipped[key] = self.skipped.get(key, 0) + 1

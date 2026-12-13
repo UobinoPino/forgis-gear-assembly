@@ -69,7 +69,7 @@ def passes(args, cfg) -> None:
     poses = PoseLog(cfg, rate=args.rate).start()
     truth = PoseLog(cfg, rate=20.0).start() if args.truth else None
     camera = Camera(cfg, poses)
-    tracker = Tracker(Locator(args.weights))
+    tracker = Tracker(Locator(args.weights), clock=poses.latest)
     watcher = None
     try:
         time.sleep(1.0)
