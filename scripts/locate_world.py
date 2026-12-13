@@ -116,7 +116,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("photos", nargs="+", help="photos or folders of them, each with its .json (tool pose)")
     ap.add_argument(
-        "--weights", type=Path, default=None, help="default: the newest of models/gears_ortho_v4.pt, v3, v2"
+        "--weights", type=Path, default=None, help="default: the newest of models/gears_ortho_v5.pt, v4, v3, v2"
     )
     ap.add_argument("--imgsz", type=int, default=1216)
     ap.add_argument("--conf", type=float, default=0.35)
@@ -125,6 +125,7 @@ def main() -> None:
     ap.add_argument("--labels", type=Path, default=None, help="write the orthophotos + consensus labels there")
     args = ap.parse_args()
     candidates = (  # the team's models in git, newest first; then the first one
+        ROOT / "models" / "gears_ortho_v5.pt",
         ROOT / "models" / "gears_ortho_v4.pt",
         ROOT / "models" / "gears_ortho_v3.pt",
         ROOT / "models" / "gears_ortho_v2.pt",

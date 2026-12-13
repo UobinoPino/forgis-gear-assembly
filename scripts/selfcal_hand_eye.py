@@ -239,7 +239,7 @@ def synthetic(args):
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("photos", nargs="*", help="folders of survey photos (with their .json)")
-    ap.add_argument("--weights", type=Path, default=ROOT / "models" / "gears_ortho_v4.pt")
+    ap.add_argument("--weights", type=Path, default=ROOT / "models" / "gears_ortho_v5.pt")
     ap.add_argument("--write", action="store_true")
     ap.add_argument("--intrinsics", action="store_true", help="refine the lens's focal, centre and distortion too")
     ap.add_argument("--synthetic", type=Path)
