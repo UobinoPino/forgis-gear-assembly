@@ -82,13 +82,13 @@ def gear_policy(cell, args, table_tcp_z: float):
                     result = self.learned(target_pose, z_start, z_floor, baseline, result)
                 else:
                     result = self.mesh(target_pose, z_start, z_floor, baseline, result)
+                if args.release_wiggle and result["contact"] and not self.not_seated:
+                    self.shake_off(args.release_wiggle)  # a sun in place, the fingers just closed
             for _ in range(3):
                 if not result["contact"] or read_wrench_delta(self.cell, baseline)["abs_dfz"] < args.unload_force:
                     break
                 self._safe_backoff_z(args.unload, baseline, "Unload")
                 time.sleep(0.1)
-            if args.release_wiggle and result["contact"] and self.seated_z is not None and not self.not_seated:
-                self.shake_off(args.release_wiggle)  # a sun in place, let go, the wrist no longer pressing
             if result["contact"] and self.seated_z is None:
                 # a planet on its peg: let go here, as soon as the force is gone, firmly and checked (at 15 N, as
                 # the cycle's own release, the fingers stayed wedged in a black gear's bore and carried it away)
@@ -135,17 +135,15 @@ def gear_policy(cell, args, table_tcp_z: float):
 
         def shake_off(self, degrees: float):
             """--release-wiggle: a sun in place and let go can still come up with the closed fingers (seen on
-            2026-12-13, the fingers measured closed: held by friction, not by the grip). So, the fingers closed in
-            its bore: the wrist turned a little each way and back to where it was, then the first 10 mm up slowly,
-            for the gear to stay behind. The cycle's own retract goes on from there."""
-            pose = list(self.cell.state()["tcp_pose"])
-            turns = [rotate_quat_about_base_z(pose[3:7], a).tolist() for a in (degrees, -degrees)]
-            print(f"      Release wiggle: the wrist +{degrees:.0f}, -{degrees:.0f}, 0 deg, then 10 mm up at 5 mm/s")
-            moves = [([*pose[:3], *quat], 0.02) for quat in (*turns, pose[3:7])]
-            moves.append(([*pose[:2], pose[2] + 0.010, *pose[3:7]], 0.005))
-            for target, speed in moves:
+            2026-12-13, the fingers measured closed: held by friction, not by the grip). So, the fingers closed: the
+            wrist turns and the tool rises at the same time, a little one way, the other, and back, until the
+            fingers are out of the bore (they are ~13 mm deep in its 16). The cycle's own retract goes on."""
+            x, y, z, *quat = self.cell.state()["tcp_pose"]
+            print(f"      Release wiggle: up 16 mm turning +{degrees:.0f}, -{degrees:.0f}, +{degrees:.0f}, 0 deg")
+            for n, angle in enumerate((degrees, -degrees, degrees, 0.0), 1):
+                turned = rotate_quat_about_base_z(quat, angle).tolist()
                 try:
-                    self.cell.move_l(target, speed=speed)
+                    self.cell.move_l([x, y, z + 0.004 * n, *turned], speed=0.008)  # both in one move
                 except CellError as e:
                     if "aborted: the arm stopped" not in str(e):
                         raise

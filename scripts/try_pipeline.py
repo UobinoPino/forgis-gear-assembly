@@ -162,8 +162,8 @@ def options(argv=None):
         const=6.0,
         default=0.0,
         metavar="DEGREES",
-        help="a sun in place and let go: the wrist turned this much each way (6 if no number is given) with the "
-        "fingers closed in its bore, then the first 10 mm up slowly, so that it does not come up with them",
+        help="a sun in place, the fingers closed: the wrist turns this much each way (6 if no number is given) while "
+        "the tool rises, until the fingers are out of its bore, so that it does not come up with them",
     )
     p.add_argument(
         "--sun-policy",
