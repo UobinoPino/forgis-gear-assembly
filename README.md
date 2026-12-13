@@ -284,7 +284,10 @@ python scripts/locate_world.py data/captures/bench_1      # photos -> data/world
   exposure: `datasets/real_ortho_v3` (layouts A and B, 57 photos) and `real_ortho_v3_val` (layout C, 25),
   `data_finetune_v4.yaml`, from `models/gears_ortho_v3.pt`, `--name gears_ortho_v4`: on layout C mAP50-95 0.922
   with the corrected labels (v3 0.781), a part's spread over its 25 photos 0.40 mm median, 1.00 mm p90 (v3 1.00,
-  1.93): the default now.
+  1.93).
+- `gears_ortho_v5` (the default now): v4 fine-tuned on `real_paste_v2/data_mix2.yaml` (real-based copy-paste images
+  plus the synthetic ones) with `--scale 0.2`: on layout C mAP50-95 0.956, spread 0.30 mm median, 0.70 mm p90; the
+  final model's data, layout C included, is in `datasets/final/`.
 - Every part takes its kit from its colour (`kit.COLOUR_KIT`); a ring's or carrier's measured size only checks it.
   At the new exposure the green 130 ring read 135 mm (v3: its shadow in the box), the labels of layouts A-C made it
   a 140 ring from that, and v4, trained on them, read 139: a ruler says 130, and so do its green pixels. When a
