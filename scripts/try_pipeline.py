@@ -155,6 +155,12 @@ def options(argv=None):
     p.add_argument("--mesh-depth", type=float, default=0.001, help="... no push deeper than this below in place, m")
     p.add_argument("--release-force", type=float, default=60.0, help="... the fingers close with this force, N")
     p.add_argument("--mesh-margin", type=float, default=0.003, help="... in place: within this of the plate, m")
+    p.add_argument("--rl-sun", type=Path, help="sun: use RL insertion policy (run dir, policy.pt, .onnx, or model_*.pt)")
+    p.add_argument("--rl-hover-mm", type=float, default=5.0, help="sun RL: hover height above planets before servo, mm")
+    p.add_argument("--rl-wrench-sign", type=float, choices=(1.0, -1.0), default=1.0, help="sun RL: wrench sign (+1 or -1)")
+    p.add_argument("--rl-wrench-frame", choices=("base_rot_tare", "base", "tool"), default="base_rot_tare", help="sun RL: wrench tare/frame mode")
+    p.add_argument("--rl-action-scale", type=float, default=1.0, help="sun RL: action scale factor (e.g. 0.5 for cautious test)")
+    p.add_argument("--rl-duration", type=float, default=30.0, help="sun RL: max insertion duration in seconds (default 30.0)")
     p.add_argument(
         "--release-wiggle",
         type=float,
