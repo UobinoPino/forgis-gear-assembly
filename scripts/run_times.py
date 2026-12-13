@@ -18,6 +18,7 @@ PHASES = (
     ("running YOLO on the orthophoto", "photo: YOLO and the merge"),
     ("parts found", "choosing the step"),
     ("Type yes for the photos from straight above", "close look: to above the part, photo, YOLO"),
+    ("Type yes for the photo from straight above", "close look: to above the part, photo, YOLO"),
     ("from above: the carrier", "close look: to above the part, photo, YOLO"),
     ("Type yes to pick and place", "pick and place: the plan"),
     ("[1/8]", "pick: fingers closed"),

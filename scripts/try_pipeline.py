@@ -215,6 +215,12 @@ def options(argv=None):
         "arm started for a new one (back and a new photo only after a step that failed, and at the end)",
     )
     p.add_argument(
+        "--place-look-first",
+        action="store_true",
+        help="pick and place: the photo from above the place's carrier before the gear's, not after it: the arm, over "
+        "the carrier after a step, goes to the gear once, not twice",
+    )
+    p.add_argument(
         "--photo-by-stamp",
         action="store_true",
         help="a photo is the first frame stamped --photo-settle s after the arm was seen still, instead of waiting "
@@ -291,6 +297,52 @@ class Timed:
 
     def __getattr__(self, name):
         return getattr(self.out, name)
+
+
+def look_at_gear(cell, cal, args, weights, start, choice: str, points: dict, floors: dict) -> bool:
+    """The gear seen again from straight above before the fingers go into its bore: points and floors get what that
+    photo says. False: not agreed to (the operator's answer)."""
+    question = "  Someone at the emergency stop? Type yes for the photos from straight above: "
+    if ask(question).strip().lower() != "yes":
+        return False
+    seen = close_look(cell, cal, args, weights, start, points[choice], "gear")
+    if seen:
+        points[choice], floors[choice] = np.array(seen["base"]), seen.get("floor")
+    return True
+
+
+def look_at_place(cell, cal, args, weights, start, centres: dict, label: str, place_point: np.ndarray) -> None:
+    """The place seen again from straight above its carrier, place_point's x, y moved to it: seen from afar and
+    aslant, a peg or a carrier's centre can be some mm off (13 December: every yellow planet was let go 7 mm from its
+    peg and stayed on its edge)."""
+    from forgis_team.kit import KITS
+
+    peg = label.startswith(" (peg")
+
+    def owner_off(c):
+        d = math.dist(c["base"][:2], place_point[:2]) * 1000
+        return abs(d - KITS[c["carrier"]["kit"]].peg_r) if peg else d
+
+    owner = min(centres.values(), key=owner_off)
+    question = "  Someone at the emergency stop? Type yes for the photo from straight above: "
+    if owner_off(owner) >= 12.0 or ask(question).strip().lower() != "yes":
+        return
+    seen = close_look(cell, cal, args, weights, start, owner["base"], "carrier")
+    new = None
+    if seen and peg:  # the peg itself as seen from above; else where the fit puts it
+        near = seen.get("seen_pegs") or seen["carrier"].get("pegs") or []
+        if near:
+            new = min(near, key=lambda q: math.dist(q, place_point[:2]))
+    elif seen:
+        new = seen["base"][:2]
+    if new is not None and math.dist(new, place_point[:2]) < 0.012:
+        print(
+            f"  from above the {'peg' if peg else 'centre'} is at x {new[0]:.4f}  y {new[1]:.4f}: "
+            f"{math.dist(new, place_point[:2]) * 1000:.1f} mm from the first photo's; the part goes there"
+        )
+        place_point[:2] = new
+    elif new is not None:
+        print("  from above it is more than 12 mm from the first photo's: not believed")
 
 
 def main(argv=None) -> int:
@@ -523,46 +575,21 @@ def main(argv=None) -> int:
                             print(
                                 "  NOTE: that is not a gear onto a peg or a carrier's centre. Look at the two numbers in found.jpg again."
                             )
-                        if ortho and not args.no_close_look and not args.plan_only and "gear" in labels[choice]:
-                            # the first photo is tilted and from afar: the gear seen again from straight above,
-                            # before the fingers go into its bore (its place: the next block)
-                            question = "  Someone at the emergency stop? Type yes for the photos from straight above: "
-                            if ask(question).strip().lower() != "yes":
+                        if ortho and not args.no_close_look and not args.plan_only:
+                            # the first photo is tilted and from afar: the gear and its place seen again from straight
+                            # above. --place-look-first: the place first (after a step the arm is over the carrier
+                            # already), then the gear, which is taken from there: no way back to the carrier between
+                            order = ("place", "gear") if args.place_look_first else ("gear", "place")
+                            agreed = True
+                            for what in order:
+                                if what == "gear" and "gear" in labels[choice]:
+                                    agreed = look_at_gear(cell, cal, args, weights, start, choice, points, floors)
+                                elif what == "place" and centres:
+                                    look_at_place(cell, cal, args, weights, start, centres, labels[where], place_point)
+                                if not agreed:
+                                    break
+                            if not agreed:
                                 continue
-                            seen = close_look(cell, cal, args, weights, start, points[choice], "gear")
-                            if seen:
-                                points[choice], floors[choice] = np.array(seen["base"]), seen.get("floor")
-                        if ortho and not args.no_close_look and not args.plan_only and centres:
-                            # the place seen again from straight above its carrier: seen from afar and aslant,
-                            # a peg or a carrier's centre can be some mm off (13 December: every yellow planet
-                            # was let go 7 mm from its peg and stayed on its edge)
-                            peg = labels[where].startswith(" (peg")
-                            from forgis_team.kit import KITS
-
-                            def owner_off(c, place_point=place_point, peg=peg):
-                                d = math.dist(c["base"][:2], place_point[:2]) * 1000
-                                return abs(d - KITS[c["carrier"]["kit"]].peg_r) if peg else d
-
-                            owner = min(centres.values(), key=owner_off)
-                            question = "  Someone at the emergency stop? Type yes for the photo from straight above: "
-                            if owner_off(owner) < 12.0 and ask(question).strip().lower() == "yes":
-                                seen = close_look(cell, cal, args, weights, start, owner["base"], "carrier")
-                                new = None
-                                if seen and peg:  # the peg itself as seen from above; else where the fit puts it
-                                    near = seen.get("seen_pegs") or seen["carrier"].get("pegs") or []
-                                    if near:
-                                        new = min(near, key=lambda q: math.dist(q, place_point[:2]))
-                                elif seen and not peg:
-                                    new = seen["base"][:2]
-                                if new is not None and math.dist(new, place_point[:2]) < 0.012:
-                                    print(
-                                        f"  from above the {'peg' if peg else 'centre'} is at x {new[0]:.4f}  y "
-                                        f"{new[1]:.4f}: {math.dist(new, place_point[:2]) * 1000:.1f} mm from the "
-                                        "first photo's; the part goes there"
-                                    )
-                                    place_point[:2] = new
-                                elif new is not None:
-                                    print("  from above it is more than 12 mm from the first photo's: not believed")
                         try:
                             both = floors[choice] is not None and plates[where] is not None
                             rise = plates[where] - floors[choice] if both else None
