@@ -32,4 +32,15 @@
   130.3, 130.3, 148.7; gears 43.0, 41.2-41.3, 47.1). On bench_1 (old exposure) 0.60 / 1.00 mm, as v3: it has not
   forgotten the old photos. `gears_ortho_v4_results.png`: its curves.
 
+- `gears_ortho_v5s.pt` (a candidate, not the default): YOLO26s (9.5 M parameters, 4x v5's), from COCO weights, on
+  v5's data and recipe (`data_mix2.yaml`, `--scale 0.2`), 60 epochs, stopped early at 56 (best at 36), Brev L40S.
+  On layout C (held out): mAP50-95 0.963 (v5 0.959 on the same laptop check), pegs 0.884 (v5 0.877), gears 0.967;
+  spread 0.30 / 0.60 / 1.2 mm median / p90 / max (v5 0.30 / 0.70 / 1.4); green ring 129.9 mm. 264 ms an
+  orthophoto on the laptop's CPU (v5 113 ms): a little better, 2.3 times slower.
+
+- `gears_ortho_v5_final.pt` (a candidate, not the default): v5's recipe (from gears_ortho_v4, 30 epochs, `--scale
+  0.2`) on `datasets/final/final_mix.yaml`, which adds layout C (`real_paste_c`, the C photos). Layout C is in its
+  training now, so its 0.996 there measures nothing: it is to be compared with v5 on a new layout before it becomes
+  the default.
+
 `scripts/locate_world.py`, `eval_world.py` and `selfcal_hand_eye.py` use the newest model here by default. A new model that does better goes here under a new name (`gears_ortho_v6.pt`, or `gears_ortho_final.pt`), with a line in this file.
