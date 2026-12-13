@@ -275,6 +275,10 @@ python scripts/bench_scene.py data/world/bench_1/parts.json --kit red   # invent
   `refined.json` is now the fit on all five sessions (bench_1, bench_2_low, bench_3a/b/c): fitted on any one of
   them, the others' spread drops 30-45 % (e.g. 1.84 -> 0.99 mm rms); all together 1.86 -> 1.05 mm (focal +1.7 %,
   the camera 6.3 mm further back along its axis, 0.4 deg).
+  Fitted again on 2026-12-13 with gears_ortho_v5's boxes on all six sessions (bench_4 = layout D added): the same
+  calibration within 0.02 deg, 0.05 mm and 0.02 % of focal (spread 1.64 -> 0.53 mm rms, v3's boxes gave 1.05);
+  fitted on the five older ones it does no better than refined.json on layout D, which neither saw (0.60 / 1.20 mm
+  median / p90): refined.json kept. The camera has not moved since (layout D's own fit agrees).
 - cam2's exposure (read on /cameras/settings and /cameras/cam2/stats through the Foxglove bridge): auto exposure
   at its 48 ms cap (cell.yaml's ExposureAutoUpperLimit), auto gain climbing (12.4 dB at the node's start): the
   black gripper is 39 % of the frame, so the white table is saturated in 98-99 % of its pixels, from 31 cm as from
