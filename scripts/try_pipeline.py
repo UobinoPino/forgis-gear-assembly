@@ -95,6 +95,22 @@ def options(argv=None):
     p.add_argument("--auto-time", type=float, default=600.0, help="--auto: the run ends after this, s (0: no limit)")
     p.add_argument("--auto-no-ring", action="store_true", help="--auto: the four planets and the sun only, no ring")
     p.add_argument(
+        "--auto-no-ring-for",
+        nargs="*",
+        metavar="COLOUR",
+        help="--auto: these kits without their ring (--demo: yellow; give it with nothing to ring every kit)",
+    )
+    p.add_argument(
+        "--ring-policy",
+        metavar="CHECKPOINT",
+        help="ring: put over the planets by the learned ring policy (deploy/ring_main.py, e.g. "
+        "deploy/checkpoints/ring_r16.pth; 130 kit only); the search by touch if it does not let the ring go",
+    )
+    p.add_argument(
+        "--ring-policy-hz", type=float, default=25.0, help="... its control rate (100 on a wired cell PC or Jetson)"
+    )
+    p.add_argument("--ring-policy-seconds", type=float, default=30.0, help="... at most this long (as trained)")
+    p.add_argument(
         "--auto-tries",
         type=int,
         default=3,
@@ -164,12 +180,25 @@ def options(argv=None):
     p.add_argument("--mesh-depth", type=float, default=0.001, help="... no push deeper than this below in place, m")
     p.add_argument("--release-force", type=float, default=60.0, help="... the fingers close with this force, N")
     p.add_argument("--mesh-margin", type=float, default=0.003, help="... in place: within this of the plate, m")
-    p.add_argument("--rl-sun", type=Path, help="sun: use RL insertion policy (run dir, policy.pt, .onnx, or model_*.pt)")
+    p.add_argument(
+        "--rl-sun", type=Path, help="sun: use RL insertion policy (run dir, policy.pt, .onnx, or model_*.pt)"
+    )
     p.add_argument("--rl-hover-mm", type=float, default=5.0, help="sun RL: hover height above planets before servo, mm")
-    p.add_argument("--rl-wrench-sign", type=float, choices=(1.0, -1.0), default=1.0, help="sun RL: wrench sign (+1 or -1)")
-    p.add_argument("--rl-wrench-frame", choices=("base_rot_tare", "base", "tool"), default="base_rot_tare", help="sun RL: wrench tare/frame mode")
-    p.add_argument("--rl-action-scale", type=float, default=1.0, help="sun RL: action scale factor (e.g. 0.5 for cautious test)")
-    p.add_argument("--rl-duration", type=float, default=30.0, help="sun RL: max insertion duration in seconds (default 30.0)")
+    p.add_argument(
+        "--rl-wrench-sign", type=float, choices=(1.0, -1.0), default=1.0, help="sun RL: wrench sign (+1 or -1)"
+    )
+    p.add_argument(
+        "--rl-wrench-frame",
+        choices=("base_rot_tare", "base", "tool"),
+        default="base_rot_tare",
+        help="sun RL: wrench tare/frame mode",
+    )
+    p.add_argument(
+        "--rl-action-scale", type=float, default=1.0, help="sun RL: action scale factor (e.g. 0.5 for cautious test)"
+    )
+    p.add_argument(
+        "--rl-duration", type=float, default=30.0, help="sun RL: max insertion duration in seconds (default 30.0)"
+    )
     p.add_argument(
         "--release-wiggle",
         type=float,
@@ -294,6 +323,8 @@ def options(argv=None):
     args = p.parse_args(argv)
     if args.demo:  # the demonstration: the yellow kit, then the green one, at the faster free moves, in 10 minutes
         args.auto, args.fast = ["yellow", "green"], True
+        if args.auto_no_ring_for is None:
+            args.auto_no_ring_for = ["yellow"]  # the yellow kit without its ring, the green one with it
     if not 0.0 <= args.release_wiggle <= 20.0:
         p.error("--release-wiggle: from 0 (off) to 20 degrees")
     for name, slow, fast in (
@@ -424,6 +455,7 @@ def main(argv=None) -> int:
             auto.AUTO = auto.Auto(
                 args.auto, args.auto_time, args.auto_tries, args.auto_recover, out, ring=not args.auto_no_ring
             )
+            auto.AUTO.no_ring = set(args.auto_no_ring_for or [])
             args.until = auto.AUTO.until
         if args.go:
             pose = observe_pose()

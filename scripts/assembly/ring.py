@@ -39,6 +39,12 @@ def ring_pick(cell, cal, args, ring: dict, centre, others, quat, start, place=No
     if args.ring_side:
         sides = [1.0 if args.ring_side == "+" else -1.0]
     sign = next((k for k in sides if room(k) > 0.005), max(sides, key=room))
+    if place and args.ring_policy and sign < 0:
+        # the learned ring policy (deploy/ring_main.py) holds the ring with the fingers on the tool's +x side of
+        # its axis (its controlled frame's +y): that side is taken with the wrist turned half a turn
+        quat = list(_turned(quat, 180.0))
+        axis, sign = -axis, 1.0
+        print("  (the ring policy holds the ring on the tool's +x side: taken with the wrist turned 180 deg)")
     if room(sign) <= 0.005:
         print(
             f"  NOTE: another part is {room(sign) * 1000:.0f} mm from where the fingers come down. Move it away first."
@@ -138,6 +144,13 @@ def ring_pick(cell, cal, args, ring: dict, centre, others, quat, start, place=No
         return f"slipped at the lift (fingers {width * 1000:.1f} -> {after * 1000:.1f} mm): try a higher --ring-force"
     print(f"      Lifted {args.ring_lift * 100:.0f} cm, still held ({after * 1000:.1f} mm)")
     failed = ""
+    if place and args.ring_policy:
+        status = ring_by_policy(cell, cal, args, ring, grasp, sign * axis, place, width)
+        if status == "success":
+            return status
+        print(f"      Ring policy: {status}. The search by touch carries on")
+        here = cell.state()["tcp_pose"]
+        move([*here[:2], max(here[2], grasp[2] + args.ring_lift), *here[3:]], speed=0.03)
     if place:
         rise = place["plate"] - bottom
         try:
@@ -157,6 +170,92 @@ def ring_pick(cell, cal, args, ring: dict, centre, others, quat, start, place=No
         ask("  The ring is in the air. Look how it hangs. Enter to put it back down: ")
     back()
     return f"put back down{failed}" if place else "success"
+
+
+def _turned(quat, degrees):
+    """The tool's orientation (x, y, z, w) turned about the vertical."""
+    h = math.radians(degrees) / 2
+    a = np.array([0.0, 0.0, math.sin(h), math.cos(h)])
+    x1, y1, z1, w1 = a
+    x2, y2, z2, w2 = np.asarray(quat, float)
+    return np.array(
+        [
+            w1 * x2 + x1 * w2 + y1 * z2 - z1 * y2,
+            w1 * y2 - x1 * z2 + y1 * w2 + z1 * x2,
+            w1 * z2 + x1 * y2 - y1 * x2 + z1 * w2,
+            w1 * w2 - x1 * x2 - y1 * y2 - z1 * z2,
+        ]
+    )
+
+
+POLICY_RADIUS = 0.060  # the ring policy's pinch point from the ring's axis (deploy/ring_main.py RingCfg): the 130 kit
+POLICY_ABOVE = 0.030  # the fingertips' ends this far over the planets' top to start (its TCP 25-45 mm, 5 mm higher)
+SEAT_BELOW_TOPS = 0.0165  # the ring seated: its bottom this far below the planets' top
+
+
+def ring_by_policy(cell, cal, args, ring, grasp, direction, place, width) -> str:
+    """The held ring put over the planets by the learned ring policy (deploy/ring_main.py: nominal controller +
+    residual policy -> md admittance -> IK -> servo). Its start, as in training: the fingers' side over the middle
+    of a gap between two planets (the wrist turned the least way), the ring's axis over the carrier's, the
+    fingertips POLICY_ABOVE over the planets' top. It lets the ring go itself once it is down between the teeth.
+    Returns "success" (let go, the fingers up and closed), or why not (the ring still held, where it is)."""
+    import sys
+    from pathlib import Path
+
+    from forgis_team.kit import KITS
+
+    kit = KITS[place["carrier"]["kit"]]
+    r_mid = (ring["od"] + ring["id"]) / 4
+    if abs(r_mid - POLICY_RADIUS) > 0.002:
+        return f"not tried: it was trained on the 130 ring (taken {POLICY_RADIUS * 1000:.0f} mm from its axis), this is the {kit.size}"
+    centre = np.array(place["base"][:2], float)
+    now = math.degrees(math.atan2(direction[1], direction[0]))
+    gap = place["carrier"]["yaw"] + 45.0  # the middle of a gap between two planets
+    turn = min(((gap + 90.0 * k - now + 180.0) % 360.0 - 180.0 for k in range(4)), key=abs)
+    heading = math.radians(now + turn)
+    along = np.array([math.cos(heading), math.sin(heading)])  # from the carrier's axis to the fingers
+    tops = place["plate"] + SEAT_BELOW_TOPS  # the planets' top
+    quat = list(_turned(grasp[3:], turn))
+    tip = [*(centre + r_mid * along), tops + POLICY_ABOVE]
+    start = cal.tcp_for_tip(tip, quat)
+    high = list(start)
+    high[2] = max(float(cell.state()["tcp_pose"][2]), start[2] + 0.03)
+    print(
+        f"  Ring policy: the fingers' side over a gap ({now + turn:.0f} deg from the carrier's axis, the wrist turned "
+        f"{turn:+.0f} deg), the planets' top at z {tops:.4f} m, the fingertips {POLICY_ABOVE * 1000:.0f} mm over it"
+    )
+    if args.plan_only:
+        return "plan only"
+    cell.move_l(list(high), speed=args.speed, acceleration=args.acceleration)
+    cell.move_l(list(start), speed=0.03, acceleration=args.acceleration)
+    time.sleep(0.5)  # still, for its tare
+
+    deploy = Path(__file__).resolve().parents[2] / "deploy"
+    if str(deploy) not in sys.path:
+        sys.path.insert(0, str(deploy))
+    import ring_main
+
+    argv = [
+        "--centre", f"{centre[0]:.5f}", f"{centre[1]:.5f}", f"{tops:.5f}",
+        "--kit-yaw-deg", f"{gap:.2f}",
+        "--checkpoint", str(Path(args.ring_policy).resolve()),
+        "--rate-hz", f"{args.ring_policy_hz:g}",
+        "--seconds", f"{args.ring_policy_seconds:g}",
+        "--yes",
+    ]  # fmt: skip
+    print("  Ring policy: deploy/ring_main.py " + " ".join(argv))
+    try:
+        ring_main.main(argv)
+    except Exception as e:  # noqa: BLE001 - a missing package, a refused start: the search by touch instead
+        return f"stopped: {e!r}"
+    opened = float(cell.gripper_state().get("width", 0.0))
+    if opened < width + 0.010:
+        return f"the ring was not let go (fingers {opened * 1000:.0f} mm)"
+    here = cell.state()["tcp_pose"]
+    cell.move_l([*here[:2], here[2] + 0.06, *here[3:]], speed=0.03, acceleration=args.acceleration)
+    cell.gripper_move(0.0, 15.0)
+    print(f"      Ring policy: the ring let go between the planets' teeth (fingers {opened * 1000:.0f} mm), up 6 cm")
+    return "success"
 
 
 def ring_place(cell, cal, args, policy, ring, grasp, direction, quat, width, open_width, rise, place) -> str:

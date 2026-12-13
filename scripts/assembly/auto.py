@@ -43,6 +43,7 @@ class Auto:
     def __init__(self, colours, limit: float, tries: int, recovers: int, out: Path, ring: bool = True):
         self.colours, self.limit, self.tries, self.recovers = list(colours), limit, tries, recovers
         self.ring = ring  # False (--auto-no-ring): a kit is complete with its four planets and its sun
+        self.no_ring = set()  # (--auto-no-ring-for) colours whose kit is complete without its ring
         self.file = out / "auto.json"
         self.began = time.monotonic()
         self.until = self.began + limit if limit else None  # (time.monotonic) the run's last moment, or None
@@ -87,8 +88,9 @@ class Auto:
     def score(k: dict) -> int:
         return k["planets"] + k["sun"] + k["ring"]
 
-    def complete(self, k: dict) -> bool:
-        return bool(k["ring"] or (not self.ring and k["sun"] and k["planets"] >= 4))
+    def complete(self, k: dict, colour: str | None = None) -> bool:
+        ring = self.ring and colour not in self.no_ring
+        return bool(k["ring"] or (not ring and k["sun"] and k["planets"] >= 4))
 
     @staticmethod
     def bare(c: dict, seen: list) -> list:
@@ -164,7 +166,7 @@ class Auto:
             k = self.kits.setdefault(colour, {"planets": 0, "sun": False, "ring": False, "fails": 0, "last": ""})
             state = f"{colour} {k.get('kit', '')}: {k['planets']}/4 planets, {'sun on' if k['sun'] else 'no sun'}, "
             state += "ring on" if k["ring"] else "no ring"
-            if self.complete(k):
+            if self.complete(k, colour):
                 notes.append(f"{state}: complete")
                 continue
             if k["fails"] >= self.tries:
@@ -250,5 +252,5 @@ class Auto:
                     f"{'ring on' if k['ring'] else 'no ring'}" + (f" (last: {k['last']})" if k["last"] else "")
                 )
             self.write()
-        asked = [self.kits.get(colour) for colour in self.colours] or list(self.kits.values())
-        return 0 if asked and all(k and self.complete(k) for k in asked) else 1
+        asked = [(self.kits.get(colour), colour) for colour in self.colours] or [(k, c) for c, k in self.kits.items()]
+        return 0 if asked and all(k and self.complete(k, colour) for k, colour in asked) else 1
