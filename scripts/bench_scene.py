@@ -116,6 +116,7 @@ def main() -> None:
                         "colour": p.colour,
                         "kit": p.kit,
                         "ok": p.ok,
+                        "assembled": p.assembled,
                         "missing": p.missing,
                         "carrier": None if p.carrier is None else p.carrier.id,
                         "gears": [g.id for g in p.gears],

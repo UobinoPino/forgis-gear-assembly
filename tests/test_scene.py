@@ -71,8 +71,33 @@ def test_no_carrier_of_that_colour():
 def test_inventory_counts_by_colour():
     items = red_kit() + [part("peg", "red", 0.038, 0.6), part("gear", "green", 0.4, 0.4, role="planet 1")]
     inv = Bench(items).inventory()
-    assert inv["red"] == {"kit": 130, "carrier": 1, "ring": 1, "gear": 5, "gear_mounted": 0, "whole_kit": True}
+    assert inv["red"] == {
+        "kit": 130,
+        "carrier": 1,
+        "ring": 1,
+        "gear": 5,
+        "gear_mounted": 0,
+        "whole_kit": True,
+        "assembled": False,
+    }
     assert inv["green"]["gear_mounted"] == 1 and not inv["green"]["whole_kit"]
+
+
+def test_a_kit_already_assembled_says_so():
+    items = [part("carrier", "red", 0.27, 0.43), part("ring", "red", 0.27, 0.43, role="ring on carrier")]
+    items += [part("gear", "red", 0.27, 0.43, role="sun")]
+    items += [
+        part("gear", "red", 0.27 + 0.038 * c, 0.43 + 0.038 * s, role=f"planet {i}")
+        for i, (c, s) in enumerate([(1, 0), (0, 1), (-1, 0), (0, -1)])
+    ]
+    bench = Bench(items)
+    plan = bench.kit_for("red")
+    assert plan.ok and plan.assembled
+    assert (
+        plan.message == "red kit (130 mm): already assembled at (0.270, 0.430) (5 gears and the ring on its carrier)."
+    )
+    assert bench.inventory()["red"]["assembled"]
+    assert "assembled" in bench.inventory_text()
 
 
 def test_parts_json_carriers_take_their_pegs_fit(tmp_path):

@@ -88,6 +88,7 @@ class KitPlan:
     missing: dict[str, int]  # class -> how many more
     substitutes: dict[str, list[Item]] = field(default_factory=dict)  # same size, other colours, loose
     message: str = ""
+    assembled: bool = False  # the five gears and the ring already on the carrier: nothing left to do
 
 
 def load_stl(path: Path) -> np.ndarray:
@@ -194,7 +195,9 @@ class Bench:
                 "gear": len(gears),
                 "gear_mounted": sum(not g.loose for g in gears),
             }
-            row["whole_kit"] = colour != "unknown" and self.kit_for(colour).ok
+            plan = self.kit_for(colour) if colour != "unknown" else None
+            row["whole_kit"] = plan is not None and plan.ok
+            row["assembled"] = plan is not None and plan.assembled
             out[colour] = row
         return out
 
@@ -204,7 +207,7 @@ class Bench:
             gears = f"{r['gear']}" + (f" ({r['gear_mounted']} on)" if r["gear_mounted"] else "")
             lines.append(
                 f"{colour:8s} {r['kit'] or '?':>4} {r['carrier']:7d} {r['ring']:4d} {gears:>9s}  "
-                f"{'yes' if r['whole_kit'] else 'no'}"
+                f"{'assembled' if r['assembled'] else 'yes' if r['whole_kit'] else 'no'}"
             )
         pegs = len(self.of("peg"))
         lines.append(f"(+ {pegs} pegs seen on the carriers; a kit needs 1 carrier, 5 gears, 1 ring)")
@@ -247,6 +250,7 @@ class Bench:
                     substitutes[c] = subs
 
         plan = KitPlan(colour, size, not missing, carrier, use, ring, missing, substitutes)
+        plan.assembled = plan.ok and not any(g.loose for g in use) and not ring.loose
         plan.message = _message(plan, len(carriers), len(gears) - len(mounted) - len(free))
         return plan
 
@@ -416,15 +420,17 @@ def _items(rows, fits) -> list[Item]:
 
 def _message(plan: KitPlan, n_carriers: int, elsewhere: int) -> str:
     name = f"{plan.colour} kit" + (f" ({plan.kit} mm)" if plan.kit else "")
+    if plan.assembled:
+        return f"{name}: already assembled at {plan.carrier.where()} (5 gears and the ring on its carrier)."
     if plan.ok:
         c, r = plan.carrier, plan.ring
         on = sum(not g.loose for g in plan.gears)
+        loose = [g.where() for g in plan.gears if g.loose]
         turn = "turn unknown" if c.yaw_deg is None else f"turned {c.yaw_deg:.0f} deg"
         text = (
             f"{name}: ready. Carrier at {c.where()} ({turn}); 5 gears"
             + (f" ({on} already on it)" if on else "")
-            + ": "
-            + ", ".join(g.where() for g in plan.gears if g.loose)
+            + (": " + ", ".join(loose) if loose else "")
             + f"; ring at {r.where()}"
             + (" (already on it)" if not r.loose else "")
             + "."
