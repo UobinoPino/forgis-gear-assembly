@@ -47,3 +47,6 @@ Thumbs.db
 cam2.jpg
 test_camera_tearing.py
 first_steps.py
+
+# Policy weights (deploy/README.md, Setup: made with deploy/policy.py --strip)
+deploy/checkpoints/
