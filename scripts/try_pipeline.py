@@ -168,6 +168,13 @@ def options(argv=None):
     p.add_argument("--quick-margin", type=float, default=0.008, help="--quick-descent: it ends this far above, m")
     p.add_argument("--no-times", action="store_true", help="no time (s from the start) in front of each line")
     p.add_argument(
+        "--photo-by-stamp",
+        action="store_true",
+        help="a photo is the first frame stamped --photo-settle s after the arm was seen still, instead of waiting "
+        "for two frames that look the same",
+    )
+    p.add_argument("--photo-settle", type=float, default=0.15, help="--photo-by-stamp: s past the arm still")
+    p.add_argument(
         "--no-finger-offset",
         action="store_true",
         help="pick and place: the camera's places as they are, without calibration/tool/finger_offset.json",
@@ -204,6 +211,9 @@ def options(argv=None):
         if getattr(args, name) is None:
             setattr(args, name, fast if args.fast else slow)
     args.until = None  # (time.monotonic) when an automatic run's time is over
+    from assembly import vision
+
+    vision.PHOTO_BY_STAMP, vision.PHOTO_SETTLE_S = args.photo_by_stamp, args.photo_settle
     return p, args
 
 

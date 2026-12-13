@@ -1,6 +1,7 @@
 """The photo and the parts in it: a frame of the scene at rest, the parts by colour, by YOLO on the photo, by the
 team's detector on the orthophoto (their place in the base frame), and a second look from straight above."""
 
+import json
 import math
 import time
 from pathlib import Path
@@ -13,13 +14,51 @@ from forgis_team import DATA, ROOT
 from forgis_team.calibration import quat_to_matrix, straight_down
 
 LOCATORS = {}  # world_parts' detectors, by weights and settings
+# --photo-by-stamp (try_pipeline): a frame is taken when its own stamp says it was made after the arm was still,
+# instead of waiting for two frames that look the same (set by the scripts' options; off: as before)
+PHOTO_BY_STAMP = False
+PHOTO_SETTLE_S = 0.15  # s after the arm was seen still: what a frame's stamp must be past (the arm's last sway)
+
+
+def photo_by_stamp(cell, camera: str, settle: float | None = None, tries: int = 12):
+    """A frame of the scene at rest, by the stamps: the arm seen still (state(): not moving; its stamp), then the
+    first frame whose stamp (the image reply's, the same clock: scripts/motion_lag.py found a frame shows its stamp
+    + ~5 ms) is past that by settle. One frame's download (0.2-0.5 s) instead of two or more frames 0.4 s apart that
+    look alike, which the people at the table's edge keep apart (52 tries in the yellow run of 2026-12-13)."""
+    settle = PHOTO_SETTLE_S if settle is None else settle
+    end = time.monotonic() + 15.0
+    while True:
+        s = cell.state()
+        if not s.get("moving") or time.monotonic() > end:
+            break
+        time.sleep(0.05)
+    still = float(s["stamp"])
+    image = None
+    for n in range(tries):
+        try:
+            reply = cell._exchange("image", camera=camera)
+        except CellError as e:  # a stale frame ("not fresh") is asked again
+            print(" ", e)
+            time.sleep(0.2)
+            continue
+        stamp = float(json.loads(reply[0].decode())["result"]["stamp"])
+        image = cv2.imdecode(np.frombuffer(reply[1], np.uint8), cv2.IMREAD_COLOR)
+        if stamp >= still + settle:
+            return image
+        print(f"  a frame from {still + settle - stamp:.2f} s too early (try {n + 1}): another")
+        time.sleep(max(0.0, min(0.3, still + settle - stamp)))
+    print("  NOTE: no frame stamped after the arm was still: the last one is used")
+    return image
 
 
 def photo(cell, camera: str):
     """A frame of the scene at rest. The camera's stream can lag: a frame the cell calls fresh may still show what
     the camera saw a second ago, while the arm was moving (13 December: a ring measured 22 mm from where it lay,
     and the fingers came down beside its wall). So: two frames in a row, 0.4 s apart, that show the same; only
-    then the arm, as the camera sees it, has stopped. The second is returned."""
+    then the arm, as the camera sees it, has stopped. The second is returned. With PHOTO_BY_STAMP (--photo-by-stamp):
+    photo_by_stamp instead."""
+    if PHOTO_BY_STAMP:
+        return photo_by_stamp(cell, camera)
 
     def small(image):
         grey = cv2.cvtColor(cv2.resize(image, None, fx=0.25, fy=0.25, interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY)

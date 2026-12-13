@@ -14,6 +14,7 @@ from pathlib import Path
 # a line containing this starts that phase (the first that matches)
 PHASES = (
     ("the camera's picture still changes", "photo: waiting for a still picture"),
+    ("too early (try", "photo: waiting for a still picture"),
     ("running YOLO on the orthophoto", "photo: YOLO and the merge"),
     ("parts found", "choosing the step"),
     ("Type yes for the photos from straight above", "close look: to above the part, photo, YOLO"),
