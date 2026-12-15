@@ -41,6 +41,9 @@ examples/cell_api/
 # RL models, downloaded by scripts/fetch_rl_models.py
 rl_models/
 
+#Pictures
+/photos/
+
 # OS
 .DS_Store
 Thumbs.db
