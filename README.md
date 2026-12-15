@@ -1,8 +1,37 @@
 # Forgis x NVIDIA: planetary gear assembly
 
-Challenge 1 of the Forgis x NVIDIA Physical AI Hackathon: a UR12e with a Robotiq 2F-140 assembles a carrier, four
-planets, a sun and a ring. For now this repository holds the setup only: the Python environment, the connection to the
-cell through `cell_api`, and checks.
+Challenge 1 of the Forgis x NVIDIA Physical AI Hackathon: an autonomous **UR12e + Robotiq 2F-140** robotic cell that
+locates, grasps, and assembles planetary gearboxes (carrier, 4 planets, sun gear, and ring gear) across multiple kit
+sizes (`130 mm`, `140 mm`, `150 mm`).
+
+## Capabilities & Tasks
+
+1. **Calibration & Bench Self-Calibration** (`src/forgis_team/calibration.py`, `selfcal.py`, `calibration/`)
+   - Wrist camera (`cam2`) and fixed camera (`cam1`) intrinsics, hand-eye calibration, and force-touch fingertip calibration.
+   - Multi-session bench self-calibration (`calibration/cam2/refined.json`) achieving ~0.6 mm median cross-view repeatability.
+2. **Orthophoto Vision & 3D Part Localization** (`src/forgis_team/ortho.py`, `world.py`, `parts.py`, `closeup.py`, `models/`)
+   - Rectifies wrist-camera frames onto the table at `1 px/mm` in the robot base frame.
+   - Runs a custom YOLO detector (`models/gears_ortho_v5.pt`, trained on synthetic + real orthophotos) to detect **carriers, rings, gears, and empty pegs**, solve exact height parallax, classify kits by colour/size, merge multi-view detections, and refine part centres from close-up views (with optional SAM 3 fallback).
+3. **End-to-End Autonomous Assembly** (`scripts/try_pipeline.py`, `scripts/assembly/`, `scripts/gear_grasp/`)
+   - Full pipeline (`--auto` / `--demo`): workspace survey → carrier & part inventory → inside-out pick-and-place of the **4 planets** onto carrier pegs → compliant **sun-gear** meshing (scripted search or learned residual PPO policy via `--sun-policy`) → **ring-gear** wall grasp and compliant search placement over the meshed planets.
+   - Force-guarded contact handling with automatic unload and support for kits with or without rings.
+4. **RL Insertion Policies & Sim-to-Real Deployment** (`deploy/`, `scripts/rl_sun_insert.py`, `scripts/rl_ring_insert.py`, `scripts/assembly/sun_policy.py`)
+   - **Forge Gear-Mesh RL + Admittance** (`deploy/`, see [deploy/README.md](deploy/README.md)): 15 Hz `rl_games` policy paired with a 100 Hz mass-damper admittance controller (`md_admittance.py`), UR12e DH IK, and F/T taring.
+   - **Isaac Lab RSL-RL Insertion Controllers**: real-robot controllers for sun-gear (`scripts/rl_sun_insert.py`), ring-gear (`scripts/rl_ring_insert.py`), and residual PPO sun insertion (`scripts/assembly/sun_policy.py`).
+5. **Operator Web HMI** (`ui/`, see [ui/README.md](ui/README.md))
+   - Live undistorted camera stream, click-to-select assembly plate, **Start / Pause / Stop** controls (hard-stopping the arm via `cell.stop()`), digital twin progress, and live force/torque telemetry.
+
+### Quick Run (Demo with HMI)
+
+```bash
+# Terminal 1: start the HMI web server (http://127.0.0.1:8000/)
+python ui/server.py
+
+# Terminal 2: start the autonomous assembly demo controlled from the HMI
+python scripts/try_pipeline.py --demo
+# Or with the learned residual PPO policy for sun-gear insertion:
+python scripts/try_pipeline.py --demo --sun-policy models/sun_policy.pt
+```
 
 ## What you need
 
@@ -354,18 +383,30 @@ python scripts/bench_scene.py data/world/bench_1/parts.json --kit red   # invent
 
 ```
 src/forgis_team/config.py   reads .env, paths relative to the repository, opens the Cell
-src/forgis_team/kit.py      the gear kits' measures (from the CAD)
+src/forgis_team/calibration.py  intrinsics, hand-eye, fingertip calibration, pixel_to_base & tcp_for_tip
+src/forgis_team/selfcal.py  multi-session bench self-calibration for cam2
+src/forgis_team/kit.py      the gear kits' measures and colour-to-kit mapping (from the CAD)
 src/forgis_team/parts.py    the parts detector's boxes -> parts in mm, kit size, carriers and what sits on them
 src/forgis_team/ortho.py    a cam2 photo rectified onto the table: the orthophoto, 1 px per mm, base frame
 src/forgis_team/world.py    orthophotos' boxes -> parts in the base frame: axis, top, colour, kit; photos merged
+src/forgis_team/closeup.py  close-up rim & carrier-hole refinement
+src/forgis_team/scene.py    3D bench inventory & CAD overlay / Rerun scene export
+scripts/try_pipeline.py     main entry point for interactive, --auto, and --demo full assembly runs
+scripts/assembly/           modular assembly logic: auto.py, gears.py, ring.py, sun_base.py, sun_policy.py, vision.py, hmi_link.py
+scripts/gear_grasp/         inside-out gear pick-and-place and force-guarded cell helpers
+scripts/rl_sun_insert.py    RSL-RL PPO sun-gear insertion controller on the real cell
+scripts/rl_ring_insert.py   RSL-RL PPO ring-gear insertion controller on the real cell
 scripts/                    hello_cell, check_cell, fetch_examples; get_datasets, pack_datasets; synth_topdown,
-                            synth_ortho, train_yolo,
-                            locate_parts, locate_world, eval_world, closeup, closeup_try, selfcal_hand_eye,
-                            capture_images, survey_images, prelabel, gripper_mask, measure_table
+                            synth_ortho, train_yolo, locate_parts, locate_world, eval_world, closeup, closeup_try,
+                            selfcal_hand_eye, capture_images, survey_images, prelabel, gripper_mask, measure_table
+deploy/                     Forge gear-mesh RL policy + 100 Hz mass-damper admittance deployment (see deploy/README.md)
+ui/                         Operator Web HMI server, frontend, and robot signal bridge (see ui/README.md)
+calibration/                shared camera, hand-eye, fingertip, table, and observation-pose calibrations
 datasets/                   datasets: READMEs, yaml, manifest.json in git; images/labels in a release
 models/                     the trained weights the team uses (gears_ortho_v5.pt, v4, v3, v2), in git
+rl_models/                  downloaded RL policy checkpoints (ignored by git)
 runs/                       training runs and weights (ignored by git)
-tests/                      offline checks of the setup
+tests/                      offline unit checks of setup, vision, and RL controllers
 examples/cell_api/          official examples, downloaded (ignored by git)
 data/                       images, episodes, outputs (ignored by git)
 secrets/                    team_key.json and the like (ignored by git)
